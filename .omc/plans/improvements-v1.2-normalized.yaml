@@ -1,0 +1,610 @@
+---
+spec_id: SKILLS-REPO-IMPROVEMENTS-NORMALIZED
+spec_version: 1.2.0
+schema_version: 1
+generated_from: .omc/plans/improvements-v1.2-rfc.md
+parent_plan: .omc/plans/ai-skills-repository-system-design.md
+parent_plan_version: 1.1.0
+target_system_version: v1.2
+created: 2026-05-11
+consumer: automation_systems
+
+# ===================================================================
+# SECTION 1 — NORMALIZED IMPROVEMENT SPECIFICATION
+# ===================================================================
+section_1_normalized_improvements:
+
+  - id: I-1
+    severity: MEDIUM
+    area: section_13.bottleneck_targets + section_16.signature_surface + ops/ci.yaml + tools/sig-verify-bench
+    current_issue: >-
+      Section 13 bottleneck_targets enumerates lock, jsonl, catalog,
+      state-chain, and archivist latencies but omits ed25519 verification
+      cost on signed artifacts (state-transition lines, lock files,
+      memory entries, skill releases). Catalog regen at 1000 skills +
+      50000 memory entries is dominated by signature verify, with no
+      published SLO and no CI signal on regression.
+    technical_risk: >-
+      Silent regression on signature-density changes; catalog_regen_seconds_at_10k_tasks
+      hard_max of 300s is unenforceable because signature cost is excluded;
+      operators cannot isolate signature work; backend-choice logic in M-5
+      lacks a cryptographic-load analog.
+    recommendation:
+      summary: Add three signature-cost rows to section_13.bottleneck_targets and bind to CI benchmarks.
+      implementation_notes:
+        - "Add row: signature_verify_seconds_per_1k_entries {target: 1.5, hard_max: 5.0, measurement: cold-cache}"
+        - "Add row: signature_verify_seconds_per_1k_entries_hot_cache {target: 0.3, hard_max: 1.0}"
+        - "Add row: catalog_regen_seconds_at_10k_tasks_including_signatures {target: 90, hard_max: 360} supersedes existing un-prefixed target"
+        - "Use constant-time ed25519 implementation (libsodium or dalek) to prevent timing leaks"
+        - "Pubkey cache at ops/keys/.cache/ populated at agent startup; invalidate on rotation event"
+        - "Fixed-corpus fixture at tools/sig-verify-bench/corpus/ with deterministic seed; regenerate only on key-schema bump"
+        - "Bench invocation: tools/sig-verify-bench --cold|--hot --count 1000 --out reports/sig-bench/<ts>.json"
+    validation_criteria:
+      - rule: "CI job bench-sig-verify runs on every PR touching schema/, tools/sig-verify/, or ops/keys/"
+        measurable: true
+      - rule: "CI fails when report.cold_p99_seconds_per_1k > 5.0 OR report.hot_p99_seconds_per_1k > 1.0"
+        measurable: true
+      - rule: "Catalog regen emits signature_verify_seconds field to logs/audit/<date>.jsonl"
+        measurable: true
+      - rule: "Three new rows present in section_13.bottleneck_targets of parent_plan"
+        measurable: true
+    expected_outcome: >-
+      Capacity planning becomes deterministic via verify_p99 * cardinality math;
+      catalog_regen SLO becomes CI-enforceable; future signature-algorithm migrations
+      gate on measured regression.
+    dependencies: []
+    ci_mapping:
+      related_ci_jobs:
+        - bench-sig-verify
+        - bench-catalog-regen
+
+  - id: I-2
+    severity: HIGH
+    area: schema/validation.schema.json (new) + schema/routing.schema.json (new) + section_1.tree + section_2.1.skill.schema.json + section_6.1.orchestration + section_10.orchestrator
+    current_issue: >-
+      skills/<id>/validation.yaml is required by section 14 and referenced
+      by skill.schema.json validators but has no $id, required fields,
+      enum constraints, or shape. orchestration/routing.yaml is named in
+      section 6.1 as the routing source but never schematized. Both
+      violate Rule 1 (machine_readable_first) and Rule 6 (agents must
+      never guess).
+    technical_risk: >-
+      Silent contract drift between implementations; AP-3 (silent_inference)
+      anti-pattern triggered; AC-003 cannot reach into free-form
+      validation.yaml; coupling leak between routing matchers and skill enum
+      with no schema-enforced binding; reviewer cannot pre-validate rules.
+    recommendation:
+      summary: Define schema/validation.schema.json and schema/routing.schema.json; register in tree; add AC-012 and AC-013.
+      implementation_notes:
+        - "schema/validation.schema.json required fields: [skill_id, schema_version, validators, thresholds]"
+        - "validators[*] required fields: [id, type, target, severity_on_fail]; type enum: [schema, regex, command, agent_review, golden_diff, hash_match]"
+        - "validators[*].target MUST resolve to a name in skills/<id>/skill.yaml::interface.outputs[*].name (CI cross-check)"
+        - "thresholds required fields: [min_pass_rate, max_severity_allowed]"
+        - "schema/routing.schema.json required fields: [schema_version, default_route, routes]"
+        - "routes[*] required fields: [id, match, target, priority]; priority descending; lowest non-zero wins on ties"
+        - "Wildcard form 'AUTH_*@*.*.*' matches by prefix and any version; document glob semantics in schema description"
+        - "Add both schemas to section_1 tree under schema/"
+        - "Update section_6.1 and section_10 references to point at new schemas"
+    validation_criteria:
+      - rule: "ajv validate -s schema/validation.schema.json skills/**/validation.yaml exits 0 on green; fails on bad fixture"
+        measurable: true
+      - rule: "ajv validate -s schema/routing.schema.json orchestration/routing.yaml exits 0 on green"
+        measurable: true
+      - rule: "xref-skill-validators job confirms every validators[*].target resolves to a real output name"
+        measurable: true
+      - rule: "AC-012 and AC-013 present in parent_plan.acceptance_criteria"
+        measurable: true
+      - rule: "Validator and orchestrator agent prompts reference the new schemas by $id"
+        measurable: true
+    expected_outcome: >-
+      Both previously free-form configurations become machine-validated;
+      routing changes become PR-reviewable; bad validator rules fail at lint
+      time instead of mid-run.
+    dependencies: []
+    ci_mapping:
+      related_ci_jobs:
+        - ci-schema-validation-yaml
+        - ci-schema-routing-yaml
+        - ci-xref-skill-validators
+        - ac012-validation-yaml-conforms
+        - ac013-routing-yaml-conforms
+
+  - id: I-3
+    severity: HIGH
+    area: section_17.glossary (new) + section_2.1.skill.schema.json + section_3.4.task.schema.json + section_3.6.lock.schema.json + section_6.1.lease_renewal + section_12.retry_caps
+    current_issue: >-
+      Three time-bound fields coexist without explicit relationship rules:
+      lease_ttl_seconds (lock scope), max_runtime_seconds (skill scope),
+      max_wall_minutes (task scope). Reader cannot determine ordering
+      invariants, retry accumulation rules, or budget enforcement
+      ownership. Mixed seconds/minutes invites unit-conversion bugs.
+    technical_risk: >-
+      Premature lock expiry when lease_ttl_seconds < max_runtime_seconds
+      triggers lease_expired_reclaim and silently races two executors;
+      task budget escape when max_runtime_seconds * retries > max_wall_minutes * 60;
+      reviewer ambiguity; off-by-60 errors in operator tooling.
+    recommendation:
+      summary: Add section_17 glossary defining the three time bounds with explicit invariants; add planner-time invariant checks; add AC-014.
+      implementation_notes:
+        - "Invariant: lease_ttl_seconds >= heartbeat_interval * 2 AND lease_ttl_seconds >= 60"
+        - "Invariant: max_runtime_seconds <= lease_ttl_seconds - 30 (lease outlives the step)"
+        - "Invariant: max_wall_minutes >= sum(steps[*].estimated_minutes) AND max_wall_minutes * 60 > max_runtime_seconds"
+        - "Enforcement order: max_runtime_seconds (step) -> lease_ttl_seconds (claim) -> max_wall_minutes (task)"
+        - "Internal storage in seconds everywhere; max_wall_minutes is user-facing only, multiply by 60 at parse"
+        - "Add field-level description: strings to each schema referencing glossary"
+        - "plan.validate() rejects plans where lease_ttl_seconds < max_runtime_seconds + 30 OR sum(steps.estimated_minutes) > task.budget.max_wall_minutes"
+        - "Section 12 retry math: total_retry_wall_seconds = sum(retries * (max_runtime_seconds + backoff_seconds)) <= max_wall_minutes * 60"
+    validation_criteria:
+      - rule: "CI job ac014-time-bounds-invariant walks tasks/approved/**/plan.yaml and asserts all three inequalities"
+        measurable: true
+      - rule: "Counter-example fixtures at tests/golden/invalid-plans/budget-violation/ each fail with the correct invariant message"
+        measurable: true
+      - rule: "Reviewer prompt lists time-bound ordering in its check list"
+        measurable: true
+      - rule: "Three schemas (skill, task, lock) include description: strings referencing section_17"
+        measurable: true
+    expected_outcome: >-
+      All three time bounds become statically checkable;
+      lease_expired_reclaim becomes a true exception path; operators get
+      single-source-of-truth on which budget tripped.
+    dependencies:
+      - I-2
+    ci_mapping:
+      related_ci_jobs:
+        - ac014-time-bounds-invariant
+        - ci-self-check-time-bounds
+
+  - id: I-4
+    severity: HIGH
+    area: section_8.memory_system (esp. 8.2 and 8.5) + section_3.5.state-transition.schema.json (parallel pattern) + tests/golden/memory-supersession/ (new)
+    current_issue: >-
+      Section 8.2 declares append_only AND no_destructive_edits AND
+      'mark old status=superseded' simultaneously. Critic flagged as N-7.
+      Proposed v1.2 fix replaces in-place status mutation with a
+      supersession-marker entry, but section 8.5 example still shows the
+      old single-entry pattern. Implementers will copy the wrong example.
+    technical_risk: >-
+      AC-008 verifiably false if implementers mutate status;
+      reader/writer divergence on chain walk vs status filter; crash
+      mid-write produces partial state with no recovery contract.
+    recommendation:
+      summary: Replace section_8.5 example with three-write transactional pattern (initial entry + replacement entry + supersession marker); add reader algorithm; add tests/golden/memory-supersession/.
+      implementation_notes:
+        - "Marker entries live under memory/<type>/.supersessions/SM-<id>.yaml; one .supersessions folder per memory type"
+        - "Add .supersessions paths to section_1 tree"
+        - "Pair (new entry, marker) MUST be written transactionally via temp + atomic rename of memory/.staging/<batch_id>.batch.yaml manifest"
+        - "On crash mid-write, archivist quarantines the batch"
+        - "Old entry's superseded_by_id field NEVER written by writer; computed at read time by marker walk; schema retains field for historical compat but readers MUST ignore"
+        - "Reader algorithm: load entry; loop find_marker(old_entry_id); if marker.signature invalid raise tampering; else load marker.new_entry_id; repeat"
+        - "Multi-step chains: each step is its own marker; reader walks in order"
+        - "Update AC-008 verify: memory_writer emits NO in-place edits outside memory/.staging/ AND every superseded entry has matching marker file"
+    validation_criteria:
+      - rule: "Golden fixture tests/golden/memory-supersession/three-step-chain/ contains 3 entries + 2 markers; reader returns latest active"
+        measurable: true
+      - rule: "Adversarial fixture tests/adversarial/memory-supersession/forged-marker/ raises tampering on invalid signature"
+        measurable: true
+      - rule: "CI job lint-memory-append-only rejects any commit modifying non-.staging/ memory file in place"
+        measurable: true
+      - rule: "CI job verify-supersession-chains walks every memory dir; orphan markers and dangling supersedes_id fail the job"
+        measurable: true
+    expected_outcome: >-
+      Append-only contract becomes implementable without contradiction;
+      reader/writer interpretations converge; decision-change audit
+      becomes cryptographically-anchored linked list.
+    dependencies:
+      - parent_plan_N-7
+      - I-2
+    ci_mapping:
+      related_ci_jobs:
+        - ci-memory-append-only
+        - ci-memory-supersession-chain
+        - ac008-memory-append-only
+
+  - id: I-5
+    severity: HIGH
+    area: ops/ci.yaml.acceptance_jobs (new top-level block) + section_1.repository_structure (note) + acceptance_criteria.cross_link + verification_steps
+    current_issue: >-
+      Parent plan has 14 acceptance criteria (AC-001..AC-014) and 9
+      verification steps (VS-1..VS-9). AC verify fields name commands
+      but are not bound to specific CI jobs. Reviewers cannot answer
+      'did AC-005 pass on this PR' without manual correlation. Audit
+      cannot reproduce historical pass/fail by AC.
+    technical_risk: >-
+      Audit gap on compliance review by AC; silent drift between AC
+      verify command and CI job command; CI job sprawl; ambiguity for
+      new ACs on canonical materialization location.
+    recommendation:
+      summary: Add ops/ci.yaml.acceptance_jobs[] with 1:1 ac_id->job_name binding for all 14 ACs; add ci-self-check meta-job; emit structured evidence per run.
+      implementation_notes:
+        - "Naming convention: ac<NNN>-<short-slug>; job names immutable once AC released"
+        - "ac_id, job_name, command fields per row; command MUST equal corresponding acceptance_criteria[*].verify"
+        - "Each job emits {'ac_id': 'AC-005', 'status': 'pass|fail', 'evidence_ref': '<path>'} to logs/audit/ci/<run_id>.jsonl"
+        - "PR template adds checkbox 'AC verification table generated by tools/render-ac-report'"
+        - "Renaming an AC requires migration entry in schema/_v<n>/ per AP-6"
+        - "ci-self-check meta-job fails when set(acceptance_jobs[*].ac_id) != set(parent_plan.acceptance_criteria[*].id) OR command mismatch OR duplicate ac_id/job_name"
+        - "Reviewer prompt update: verify every new AC has matching ac_id entry in ops/ci.yaml"
+        - "Add VS-10: every AC has exactly one bound CI job and one structured result line per run"
+    validation_criteria:
+      - rule: "ci-self-check passes ONLY when ac_id sets match and commands are byte-equal to AC verify fields"
+        measurable: true
+      - rule: "grep '\"ac_id\":\"AC-009\"' logs/audit/ci/*.jsonl returns chronological pass/fail trace"
+        measurable: true
+      - rule: "VS-10 present in parent_plan.verification block"
+        measurable: true
+      - rule: "All 14 acceptance_jobs[*].job_name match pattern ^ac\\d{3}-[a-z][a-z0-9-]+$"
+        measurable: true
+    expected_outcome: >-
+      Mechanical and queryable traceability spec->evidence; AC histories
+      pullable without log forensics; AC additions enforce single
+      canonical CI job; new contributors discover verification surface
+      by reading one block.
+    dependencies:
+      - I-2
+      - I-3
+      - I-4
+    ci_mapping:
+      related_ci_jobs:
+        - ci-self-check-ac-job-binding
+        - ci-lint-job-names
+        - ac-evidence-report
+
+# ===================================================================
+# SECTION 2 — DEPENDENCY GRAPH
+# ===================================================================
+section_2_dependency_graph:
+  graph:
+    nodes:
+      - id: I-1
+      - id: I-2
+      - id: I-3
+      - id: I-4
+      - id: I-5
+      - id: parent_plan_N-7
+    edges:
+      - {from: I-2, to: I-3, type: hard_dependency, rationale: "I-3 invariant check consumes validation.yaml severity_on_fail defined in I-2"}
+      - {from: I-2, to: I-4, type: hard_dependency, rationale: "memory_writer.write() validates via validation.schema.json patterns from I-2"}
+      - {from: I-2, to: I-5, type: hard_dependency, rationale: "AC-012/AC-013 from I-2 must be in ops/ci.yaml acceptance_jobs"}
+      - {from: I-3, to: I-5, type: hard_dependency, rationale: "AC-014 from I-3 must be in ops/ci.yaml acceptance_jobs"}
+      - {from: I-4, to: I-5, type: hard_dependency, rationale: "Strengthened AC-008 verify command from I-4 must match ac008 job command"}
+      - {from: parent_plan_N-7, to: I-4, type: hard_dependency, rationale: "I-4 worked example presupposes N-7 supersession-marker fix is merged"}
+      - {from: I-1, to: I-5, type: soft_dependency, rationale: "I-1 produces bench-sig-verify job that should be registered near acceptance_jobs"}
+      - {from: I-2, to: I-5, type: conflict, rationale: "Both touch ops/ci.yaml; merge ordering required"}
+    parallel_lanes:
+      - lane_id: LANE-A
+        items: [I-2]
+        depends_on: [parent_plan_N-7]
+      - lane_id: LANE-B
+        items: [I-3, I-4]
+        depends_on: [I-2]
+      - lane_id: LANE-C
+        items: [I-5]
+        depends_on: [I-3, I-4]
+      - lane_id: LANE-D
+        items: [I-1]
+        depends_on: []
+        runs: independently
+    blocked_nodes:
+      - {node: I-4, blocked_by: [parent_plan_N-7], unblock_condition: "v1.2 critic re-review confirms N-7 closed"}
+      - {node: I-5, blocked_by: [I-2, I-3, I-4], unblock_condition: "All upstream AC additions merged"}
+    conflict_edges:
+      - {from: I-2, to: I-5, type: conflict, kind: file_collision, file: ops/ci.yaml, resolution: ordered_merge}
+
+# ===================================================================
+# SECTION 3 — PRIORITY ENGINE
+# ===================================================================
+section_3_priority_engine:
+  scoring_inputs:
+    severity_weight:
+      CRITICAL: 100
+      HIGH: 50
+      MEDIUM: 20
+      LOW: 5
+    blocking_impact_weight: 40
+    ci_dependency_weight: 25
+    schema_correctness_weight: 30
+    runtime_impact_weight: 20
+  scores:
+    - {id: I-2, severity: HIGH, blocking_others: 4, ci_jobs_added: 5, schema_impact: high, runtime_impact: medium, score: 175}
+    - {id: I-3, severity: HIGH, blocking_others: 1, ci_jobs_added: 2, schema_impact: medium, runtime_impact: high, score: 130}
+    - {id: I-4, severity: HIGH, blocking_others: 1, ci_jobs_added: 3, schema_impact: medium, runtime_impact: medium, score: 125}
+    - {id: I-5, severity: HIGH, blocking_others: 0, ci_jobs_added: 3, schema_impact: low, runtime_impact: low, score: 95}
+    - {id: I-1, severity: MEDIUM, blocking_others: 0, ci_jobs_added: 2, schema_impact: low, runtime_impact: medium, score: 60}
+  priority_order:
+    immediate:
+      - I-2
+      - I-3
+    before_release:
+      - I-4
+      - I-5
+    hardening:
+      - I-1
+    optional_cleanup: []
+  rationale_machine:
+    - {id: I-2, reason: highest_score_unblocks_three_downstream}
+    - {id: I-3, reason: correctness_invariant_must_precede_planner_release}
+    - {id: I-4, reason: gated_on_parent_plan_N-7_closure}
+    - {id: I-5, reason: aggregates_all_upstream_ac_additions_in_single_commit}
+    - {id: I-1, reason: deferred_to_hardening_after_signature_pipeline_lands}
+
+# ===================================================================
+# SECTION 4 — CONFLICT RESOLUTION ENGINE
+# ===================================================================
+section_4_conflict_resolution:
+  conflicts:
+    - id: CFLT-1
+      description: "I-2 and I-5 both modify ops/ci.yaml; I-5 adds acceptance_jobs block; I-2 adds lint-validation-yaml, lint-routing-yaml, xref-skill-validators."
+      affected_items: [I-2, I-5]
+      resolution_strategy: ordered_merge
+      merge_order: [I-2, I-3, I-4, I-5]
+      file_lock: ops/ci.yaml
+      conflict_type: file_collision
+    - id: CFLT-2
+      description: "I-4 worked example presupposes N-7 (supersession-marker replaces status mutation) is merged in parent plan."
+      affected_items: [I-4, parent_plan_N-7]
+      resolution_strategy: gated_merge
+      merge_order: [parent_plan_N-7, I-4]
+      gate_condition: "v1.2 critic re-review confirms N-7 status=CLOSED"
+      conflict_type: prerequisite
+    - id: CFLT-3
+      description: "I-3 invariant checks must be wired into planner skill; planner ships in bootstrap cohort. If planner releases before I-3, invariant becomes follow-up CHANGELOG entry."
+      affected_items: [I-3, planner_skill]
+      resolution_strategy: gated_release
+      merge_order: [I-3, planner_skill_active_promotion]
+      gate_condition: "planner_skill.metadata.status != active UNTIL I-3 schemas merged"
+      conflict_type: release_gate
+    - id: CFLT-4
+      description: "I-2 adds new agent_role enum value memory_writer/catalog_builder propagation; if I-2 lands before parent_plan v1.2 M-6 archivist split, enum drifts."
+      affected_items: [I-2, parent_plan_M-6]
+      resolution_strategy: cosignal
+      merge_order: [parent_plan_M-6, I-2]
+      gate_condition: "skill.schema.json agent_role enum updated by M-6 before I-2 references it"
+      conflict_type: enum_drift
+  ownership:
+    - {area: schema/, owner: agent:catalog_builder.core, conflict_arbiter: orchestrator}
+    - {area: ops/ci.yaml, owner: agent:orchestrator, conflict_arbiter: human_reviewer}
+    - {area: memory/, owner: agent:memory_writer.core, conflict_arbiter: orchestrator}
+
+# ===================================================================
+# SECTION 5 — CI INTEGRATION SPECIFICATION
+# ===================================================================
+section_5_ci_system:
+  ci_system:
+    total_jobs: 14
+    invariants:
+      - every_ac_id_maps_to_exactly_one_job
+      - schema_validation_runs_on_every_pr
+      - determinism_replay_runs_nightly
+      - benchmark_regression_blocks_merge
+    jobs:
+      - name: ci-schema-validation-yaml
+        triggers: [push, pull_request]
+        validates: [schema_correctness_validation_yaml]
+        command: "ajv validate -s schema/validation.schema.json skills/**/validation.yaml"
+        failure_mode: block_merge
+        source: I-2
+        blocks_merge: true
+      - name: ci-schema-routing-yaml
+        triggers: [push, pull_request]
+        validates: [schema_correctness_routing_yaml]
+        command: "ajv validate -s schema/routing.schema.json orchestration/routing.yaml"
+        failure_mode: block_merge
+        source: I-2
+        blocks_merge: true
+      - name: ci-schema-all
+        triggers: [push, pull_request]
+        validates: [schema_correctness_all_artifacts]
+        command: "tools/validate-all-schemas --strict"
+        failure_mode: block_merge
+        source: I-2_and_I-5
+        blocks_merge: true
+      - name: ci-xref-skill-validators
+        triggers: [push, pull_request]
+        validates: [validator_target_resolves_to_skill_output]
+        command: "tools/xref-validators --skills skills/ --schema schema/skill.schema.json"
+        failure_mode: block_merge
+        source: I-2
+        blocks_merge: true
+      - name: ci-self-check-ac-job-binding
+        triggers: [push, pull_request]
+        validates: [ac_to_ci_job_1to1, command_equality, no_duplicate_job_names]
+        command: "tools/verify-ac-job-binding ops/ci.yaml .omc/plans/ai-skills-repository-system-design.md"
+        failure_mode: block_merge
+        source: I-5
+        blocks_merge: true
+      - name: ci-self-check-time-bounds
+        triggers: [push, pull_request]
+        validates: [time_bound_ordering_invariant]
+        command: "tools/verify-time-bounds tasks/approved/**/plan.yaml"
+        failure_mode: block_merge
+        source: I-3
+        blocks_merge: true
+      - name: ci-lint-job-names
+        triggers: [push, pull_request]
+        validates: [naming_convention_acNNN_slug]
+        command: "tools/lint-ci-job-names --pattern '^ac\\d{3}-[a-z][a-z0-9-]+$' ops/ci.yaml"
+        failure_mode: block_merge
+        source: I-5
+        blocks_merge: true
+      - name: ci-memory-append-only
+        triggers: [push, pull_request]
+        validates: [memory_append_only_outside_staging]
+        command: "tools/verify-append-only memory/"
+        failure_mode: block_merge
+        source: I-4
+        blocks_merge: true
+      - name: ci-memory-supersession-chain
+        triggers: [push, pull_request]
+        validates: [supersession_marker_chain_integrity, signature_validity]
+        command: "tools/verify-supersession-chains memory/"
+        failure_mode: block_merge
+        source: I-4
+        blocks_merge: true
+      - name: bench-sig-verify
+        triggers: [pull_request_when_schema_or_keys_change, nightly]
+        validates: [signature_verify_p99_cold, signature_verify_p99_hot]
+        command: "tools/sig-verify-bench --cold --hot --count 1000 --out reports/sig-bench/$BUILD_ID.json"
+        failure_mode: block_merge_on_regression_vs_target
+        source: I-1
+        blocks_merge: conditional
+        regression_target:
+          cold_p99_seconds_per_1k: 5.0
+          hot_p99_seconds_per_1k: 1.0
+      - name: bench-catalog-regen
+        triggers: [nightly]
+        validates: [catalog_regen_p99_at_10k_tasks_including_signatures]
+        command: "tools/catalog-regen-bench --tasks 10000 --out reports/catalog-bench/$BUILD_ID.json"
+        failure_mode: alert_only_below_hard_max
+        source: I-1
+        blocks_merge: false
+        regression_target:
+          target_seconds: 90
+          hard_max_seconds: 360
+      - name: ac-evidence-report
+        triggers: [post_run]
+        validates: [audit_evidence_per_ac]
+        command: "tools/render-ac-report --runs 30 --out reports/ac/$BUILD_ID/index.html"
+        failure_mode: alert_only
+        source: I-5
+        blocks_merge: false
+    acceptance_jobs:
+      - {ac_id: AC-001, job_name: ac001-task-schema-validate,       command: "ajv validate -s schema/task.schema.json tasks/**/task.yaml && ajv validate -s schema/state-transition.schema.json state/tasks.state.jsonl"}
+      - {ac_id: AC-002, job_name: ac002-plan-step-pattern-validate, command: "ajv validate -s schema/plan.schema.json tasks/**/plan.yaml"}
+      - {ac_id: AC-003, job_name: ac003-skill-schema-validate,      command: "ajv validate -s schema/skill.schema.json skills/**/skill.yaml"}
+      - {ac_id: AC-004, job_name: ac004-tree-structure-validate,    command: "tools/verify-tree --against ops/repository-structure.tree.lock"}
+      - {ac_id: AC-005, job_name: ac005-state-machine-validate,     command: "tools/verify-state-machine --states 11 --no-unreachable"}
+      - {ac_id: AC-006, job_name: ac006-plan-required-sections,     command: "tools/verify-plan-sections --required RALPLAN-DR,ADR,AC,RISK"}
+      - {ac_id: AC-007, job_name: ac007-review-schema-validate,     command: "ajv validate -s schema/review.schema.json reviews/**/*.yaml"}
+      - {ac_id: AC-008, job_name: ac008-memory-append-only,         command: "tools/verify-append-only memory/ && tools/verify-supersession-chains memory/"}
+      - {ac_id: AC-009, job_name: ac009-replay-determinism,         command: "tools/replay-bench --task-id $REPLAY_TASK --assert byte-identical"}
+      - {ac_id: AC-010, job_name: ac010-state-chain-verify,         command: "tools/verify-chain state/tasks.state.jsonl"}
+      - {ac_id: AC-011, job_name: ac011-lock-schema-validate,       command: "ajv validate -s schema/lock.schema.json orchestration/claims/*.lock"}
+      - {ac_id: AC-012, job_name: ac012-validation-yaml-conforms,   command: "ajv validate -s schema/validation.schema.json skills/**/validation.yaml"}
+      - {ac_id: AC-013, job_name: ac013-routing-yaml-conforms,      command: "ajv validate -s schema/routing.schema.json orchestration/routing.yaml"}
+      - {ac_id: AC-014, job_name: ac014-time-bounds-invariant,      command: "tools/verify-time-bounds tasks/approved/**/plan.yaml"}
+
+# ===================================================================
+# SECTION 6 — SYSTEM EVOLUTION PLAN
+# ===================================================================
+section_6_release_plan:
+  release_plan:
+    version: v1.2
+    required_items: [I-2, I-3, I-4, I-5]
+    optional_items: [I-1]
+    blocking_conditions:
+      - "parent_plan_N-1 (pipeline_event/ack transport schema) merged"
+      - "parent_plan_N-2 (self_approval_rule field references fixed) merged"
+      - "parent_plan_N-3 (CANCELLED required-files map + tasks/cancelled/) merged"
+      - "parent_plan_N-4 (key rotation vs replay determinism resolved) merged"
+      - "parent_plan_N-5 (secrets property added to skill.schema.json) merged"
+      - "parent_plan_N-6 (memory-entry status enum extended with quarantined, pending_review) merged"
+      - "parent_plan_N-7 (supersession-marker replaces in-place status mutation) merged"
+      - "v1.2 critic re-review verdict == APPROVED"
+    gating_conditions:
+      - {gate: G-1, condition: parent_plan_v1.2_blocking_defects_closed, blocks: [I-4, I-5]}
+      - {gate: G-2, condition: I-2_schemas_merged, blocks: [I-3, I-4, I-5]}
+      - {gate: G-3, condition: I-3_invariants_merged, blocks: [I-5_AC-014_registration]}
+      - {gate: G-4, condition: I-4_memory_examples_merged, blocks: [I-5_AC-008_command_update]}
+    merge_order:
+      - step: 1
+        action: merge_parent_plan_v1.2_blocking_fixes
+        items: [N-1, N-2, N-3, N-4, N-5, N-6, N-7]
+      - step: 2
+        action: merge_I-2_schemas
+        items: [schema/validation.schema.json, schema/routing.schema.json]
+      - step: 3
+        action: merge_I-3_glossary_and_invariants
+        items: [section_17.glossary, planner.invariant_check, AC-014]
+      - step: 4
+        action: merge_I-4_memory_supersession_fix
+        items: [section_8.5_example, reader_algorithm, tests/golden/memory-supersession/]
+      - step: 5
+        action: merge_I-5_acceptance_jobs
+        items: [ops/ci.yaml.acceptance_jobs, ci-self-check-ac-job-binding, VS-10]
+      - step: 6
+        action: merge_I-1_signature_bench (hardening)
+        items: [section_13.bottleneck_targets.signature_rows, bench-sig-verify, bench-catalog-regen]
+    release_readiness_criteria:
+      - all_required_items_status_eq_merged
+      - all_acceptance_jobs_pass_on_main
+      - ci_self_check_ac_job_binding_passes
+      - v1.2_critic_re_review_verdict_eq_APPROVED
+      - parent_plan_changelog_entry_v1.2_present
+      - zero_blocking_defects_open
+
+# ===================================================================
+# SECTION 7 — EXECUTION GUARANTEE MODEL
+# ===================================================================
+section_7_guarantees:
+  guarantees:
+    determinism: true
+    schema_consistency: true
+    no_implicit_dependencies: true
+    ci_self_validation: true
+    append_only_memory: true
+    cryptographic_audit_trail: true
+    time_bound_invariants: true
+    replay_byte_identical: true
+  pre_merge_enforcement:
+    - rule: all_schema_files_validate_against_meta_schema
+      check: ci-schema-all
+    - rule: all_acceptance_criteria_have_bound_ci_jobs
+      check: ci-self-check-ac-job-binding
+    - rule: time_bound_invariants_hold_for_all_approved_plans
+      check: ci-self-check-time-bounds
+    - rule: memory_writes_are_append_only_outside_staging
+      check: ci-memory-append-only
+    - rule: supersession_chains_are_signature_verified
+      check: ci-memory-supersession-chain
+    - rule: ci_job_names_match_acNNN_slug_pattern
+      check: ci-lint-job-names
+    - rule: validator_targets_resolve_to_skill_outputs
+      check: ci-xref-skill-validators
+  ci_correctness_guarantees:
+    - rule: every_pr_runs_full_schema_validation_suite
+      enforcement: required_status_checks
+    - rule: replay_byte_identical_runs_nightly
+      enforcement: ac009-replay-determinism
+    - rule: state_chain_continuity_verified_per_commit
+      enforcement: ac010-state-chain-verify
+    - rule: lock_schema_validated_on_every_orchestration_change
+      enforcement: ac011-lock-schema-validate
+    - rule: signature_verify_p99_regression_blocks_merge
+      enforcement: bench-sig-verify
+  non_negotiable_invariants:
+    - id: INV-1
+      statement: "Memory entries outside memory/.staging/ are never modified in place"
+      enforced_by: [ci-memory-append-only, ac008-memory-append-only]
+    - id: INV-2
+      statement: "Every state-transition line has prev_hash matching sha256 of prior line"
+      enforced_by: [ac010-state-chain-verify]
+    - id: INV-3
+      statement: "Every signed artifact verifies against a key in ops/keys/ at load time"
+      enforced_by: [executor, catalog_builder, ci-schema-all]
+    - id: INV-4
+      statement: "lease_ttl_seconds >= max_runtime_seconds + 30 for every approved plan"
+      enforced_by: [ac014-time-bounds-invariant]
+    - id: INV-5
+      statement: "Every AC has exactly one bound CI job emitting structured evidence"
+      enforced_by: [ci-self-check-ac-job-binding]
+    - id: INV-6
+      statement: "Every skill.execution.prompt_hash matches sha256(prompt_ref content) at release"
+      enforced_by: [ac003-skill-schema-validate, ac009-replay-determinism]
+    - id: INV-7
+      statement: "No two locks observed for the same task_id within a lease window"
+      enforced_by: [ac011-lock-schema-validate, lock-contention-harness]
+    - id: INV-8
+      statement: "validators[*].target resolves to a declared skill output name"
+      enforced_by: [ci-xref-skill-validators]
+  failure_handling:
+    on_pre_merge_failure: block_merge_and_require_fix
+    on_post_merge_invariant_break: emit_critical_alert_and_freeze_releases
+    on_benchmark_regression: emit_high_alert_and_require_perf_review
+  audit_surface:
+    structured_logs:
+      - logs/audit/ci/<run_id>.jsonl
+      - logs/audit/<date>.jsonl
+      - state/tasks.state.jsonl
+    queryable_indices:
+      - "grep '\"ac_id\":\"AC-N\"' logs/audit/ci/*.jsonl -> AC pass/fail history"
+      - "tools/render-ac-report -> per-AC evidence report"
+      - "tools/verify-chain state/tasks.state.jsonl -> tamper detection"

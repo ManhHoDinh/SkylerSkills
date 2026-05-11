@@ -1,0 +1,10 @@
+.DS_Store
+node_modules/
+ops/keys/_archive/
+ops/keys/.cache/
+.omc/state/
+.omc/handoffs/
+.omc/research/
+.omc/logs/
+*.log
+
