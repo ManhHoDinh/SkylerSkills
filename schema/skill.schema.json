@@ -1,0 +1,238 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schema/skill.schema.json",
+  "type": "object",
+  "required": ["skill_id", "version", "metadata", "interface", "execution", "validation", "lifecycle"],
+  "properties": {
+    "skill_id": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]{2,31}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "metadata": {
+      "type": "object",
+      "required": ["name", "summary", "owner", "status", "tags"],
+      "properties": {
+        "name": {"type": "string"},
+        "summary": {"type": "string", "maxLength": 240},
+        "owner": {"type": "string"},
+        "status": {"enum": ["draft", "active", "deprecated", "archived"]},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "created": {"type": "string", "format": "date-time"},
+        "updated": {"type": "string", "format": "date-time"}
+      }
+    },
+    "interface": {
+      "type": "object",
+      "required": ["inputs", "outputs"],
+      "properties": {
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "type", "required", "description"],
+            "properties": {
+              "name": {"type": "string"},
+              "type": {"enum": ["string", "integer", "boolean", "object", "array", "ref", "file"]},
+              "required": {"type": "boolean"},
+              "description": {"type": "string"},
+              "schema_ref": {"type": "string"},
+              "default": {}
+            }
+          }
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "type", "description", "artifact"],
+            "properties": {
+              "name": {"type": "string"},
+              "type": {"enum": ["string", "object", "file", "artifact_ref"]},
+              "description": {"type": "string"},
+              "artifact": {"type": "boolean"},
+              "schema_ref": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "dependencies": {
+      "type": "object",
+      "properties": {
+        "skills": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{2,31}@\\d+\\.\\d+\\.\\d+$"}
+        },
+        "tools": {"type": "array", "items": {"type": "string"}},
+        "memory": {"type": "array", "items": {"type": "string"}},
+        "artifacts": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "execution": {
+      "type": "object",
+      "required": ["modes", "prompt_ref", "prompt_hash", "agent_role", "model_version"],
+      "properties": {
+        "modes": {
+          "type": "array",
+          "items": {"enum": ["interactive", "autonomous", "dry_run", "replay"]}
+        },
+        "prompt_ref": {"type": "string"},
+        "prompt_hash": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+        "agent_role": {
+          "enum": ["planner", "reviewer", "executor", "validator", "archivist", "memory_writer", "catalog_builder", "orchestrator"]
+        },
+        "model_hint": {"enum": ["haiku", "sonnet", "opus"]},
+        "model_version": {"type": "string"},
+        "max_runtime_seconds": {"type": "integer", "minimum": 1},
+        "parallel_safe": {"type": "boolean"},
+        "params": {
+          "type": "object",
+          "properties": {
+            "seed": {"type": "integer"},
+            "temperature": {"type": "number", "minimum": 0, "maximum": 2},
+            "top_p": {"type": "number", "minimum": 0, "maximum": 1}
+          },
+          "additionalProperties": true
+        },
+        "reproducibility": {
+          "type": "object",
+          "properties": {
+            "deterministic": {"type": "boolean"},
+            "env_snapshot_ref": {"type": ["string", "null"]}
+          }
+        }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "required": ["validators", "thresholds"],
+      "properties": {
+        "validators": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "type", "target"],
+            "properties": {
+              "id": {"type": "string"},
+              "type": {"enum": ["schema", "regex", "command", "agent_review", "golden_diff"]},
+              "target": {"type": "string"},
+              "params": {"type": "object"}
+            }
+          }
+        },
+        "thresholds": {
+          "type": "object",
+          "properties": {
+            "min_pass_rate": {"type": "number", "minimum": 0, "maximum": 1},
+            "max_severity_allowed": {"enum": ["info", "low", "medium"]}
+          }
+        }
+      }
+    },
+    "memory_updates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["target", "action", "when"],
+        "properties": {
+          "target": {"enum": ["architecture", "conventions", "decisions", "known_issues", "reusable_knowledge"]},
+          "action": {"enum": ["append", "supersede", "deprecate"]},
+          "when": {"enum": ["on_success", "on_failure", "always"]}
+        }
+      }
+    },
+    "reusable_assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "path"],
+        "properties": {
+          "id": {"type": "string"},
+          "kind": {"enum": ["module", "prompt", "schema", "dataset", "decision"]},
+          "path": {"type": "string"},
+          "downstream_skills": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "failure_handling": {
+      "type": "object",
+      "required": ["retry", "escalation"],
+      "properties": {
+        "retry": {
+          "type": "object",
+          "properties": {
+            "max_attempts": {"type": "integer", "minimum": 0, "maximum": 5},
+            "backoff_seconds": {"type": "integer"},
+            "retry_on": {"type": "array", "items": {"enum": ["transient", "validation", "tool_error"]}}
+          }
+        },
+        "rollback": {
+          "type": "object",
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "strategy": {"enum": ["checkpoint", "none", "manual"]}
+          }
+        },
+        "escalation": {
+          "type": "object",
+          "properties": {
+            "to": {"type": "string"},
+            "after_attempts": {"type": "integer"}
+          }
+        }
+      }
+    },
+    "review_requirements": {
+      "type": "object",
+      "required": ["plan_review", "output_review"],
+      "properties": {
+        "plan_review": {
+          "type": "object",
+          "properties": {
+            "required": {"type": "boolean"},
+            "reviewer_role": {"enum": ["reviewer", "validator", "orchestrator"]},
+            "min_score": {"type": "integer", "minimum": 0, "maximum": 100}
+          }
+        },
+        "output_review": {
+          "type": "object",
+          "properties": {
+            "required": {"type": "boolean"},
+            "reviewer_role": {"enum": ["reviewer", "validator"]},
+            "min_score": {"type": "integer", "minimum": 0, "maximum": 100}
+          }
+        }
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "properties": {
+        "required": {"type": "array", "items": {"type": "string"}},
+        "optional": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "lifecycle": {
+      "type": "object",
+      "required": ["state", "history"],
+      "properties": {
+        "state": {"enum": ["draft", "active", "deprecated", "archived"]},
+        "history": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["version", "change", "at"],
+            "properties": {
+              "version": {"type": "string"},
+              "change": {"type": "string"},
+              "at": {"type": "string", "format": "date-time"}
+            }
+          }
+        }
+      }
+    }
+  }
+}

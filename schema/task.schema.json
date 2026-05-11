@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schema/task.schema.json",
+  "type": "object",
+  "required": ["task_id", "version", "state", "request_ref", "created", "updated", "history"],
+  "properties": {
+    "task_id": {
+      "type": "string",
+      "pattern": "^TASK-\\d{4}-\\d{4,}$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "state": {
+      "enum": [
+        "REQUESTED",
+        "PLANNING",
+        "PLAN_REVIEW",
+        "APPROVED",
+        "EXECUTING",
+        "VALIDATING",
+        "OUTPUT_REVIEW",
+        "ARCHIVED",
+        "FAILED",
+        "BLOCKED",
+        "CANCELLED"
+      ]
+    },
+    "request_ref": { "type": "string" },
+    "plan_ref": { "type": ["string", "null"] },
+    "manifest_ref": { "type": ["string", "null"] },
+    "current_step_id": { "type": ["string", "null"] },
+    "owner_agent_id": { "type": ["string", "null"] },
+    "lease": {
+      "type": ["object", "null"],
+      "properties": {
+        "claimed_at": { "type": "string", "format": "date-time" },
+        "lease_ttl_seconds": { "type": "integer", "minimum": 1 },
+        "lock_path": { "type": "string" }
+      }
+    },
+    "priority": { "enum": ["low", "normal", "high", "urgent"] },
+    "deadline": { "type": ["string", "null"], "format": "date-time" },
+    "parent_task_id": { "type": ["string", "null"] },
+    "child_task_ids": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "max_tokens": { "type": "integer", "minimum": 0 },
+        "max_cost_usd": { "type": "number", "minimum": 0 },
+        "max_wall_minutes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "created": { "type": "string", "format": "date-time" },
+    "updated": { "type": "string", "format": "date-time" },
+    "history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "at", "actor"],
+        "properties": {
+          "from": { "type": ["string", "null"] },
+          "to": { "type": "string" },
+          "at": { "type": "string", "format": "date-time" },
+          "actor": { "type": "string" },
+          "ref": { "type": "string" }
+        }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "submitted_by": { "type": "string" },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}

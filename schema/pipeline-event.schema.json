@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schema/pipeline-event.schema.json",
+  "type": "object",
+  "required": ["event_id", "from_agent", "to_agent", "kind", "payload", "emitted_at", "signature"],
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "pattern": "^PE-[a-z0-9]{16}$"
+    },
+    "from_agent": {
+      "type": "string",
+      "pattern": "^agent:[a-z_]+\\.[a-z0-9_-]+$"
+    },
+    "to_agent": {
+      "type": "string",
+      "pattern": "^agent:[a-z_]+\\.[a-z0-9_-]+$"
+    },
+    "kind": {
+      "enum": [
+        "archive_complete",
+        "memory_write_request",
+        "memory_write_ack",
+        "catalog_regen_request",
+        "catalog_regen_ack",
+        "blocker_raised"
+      ]
+    },
+    "payload": { "type": "object" },
+    "emitted_at": { "type": "string", "format": "date-time" },
+    "ack_timeout_seconds": {
+      "type": "integer",
+      "default": 60,
+      "minimum": 1,
+      "maximum": 3600
+    },
+    "correlation_id": { "type": ["string", "null"] },
+    "signature": {
+      "type": "string",
+      "pattern": "^ed25519:[A-Za-z0-9+/=]+$"
+    }
+  }
+}

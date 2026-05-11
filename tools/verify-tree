@@ -1,0 +1,58 @@
+#!/usr/bin/env node
+import { readFileSync, readdirSync } from 'fs';
+import { resolve, join } from 'path';
+
+const args = process.argv.slice(2);
+const againstIdx = args.indexOf('--against');
+if (againstIdx === -1 || !args[againstIdx + 1]) {
+  console.error('Usage: verify-tree --against <lock-file>');
+  process.exit(1);
+}
+
+const lockPath = resolve(args[againstIdx + 1]);
+const repoRoot = resolve(new URL('.', import.meta.url).pathname, '..');
+
+// Entries to exclude from comparison
+const EXCLUDE = new Set([
+  '.git', '.gitignore', '.DS_Store', '.omc', 'node_modules',
+  'package.json', 'package-lock.json', 'tools', 'tests', '.github',
+]);
+
+function parseLockFile(content) {
+  const entries = new Set();
+  for (const line of content.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith('#')) continue;
+    // Skip header line (absolute path)
+    if (trimmed.startsWith('/')) continue;
+    // Skip summary line like "N directories, N files"
+    if (/^\d+ director/.test(trimmed)) continue;
+    // Extract name from tree chars: ├── name/ or └── name/ or ├── name
+    const match = trimmed.match(/[├└]── (.+)/);
+    if (match) {
+      // Strip trailing slash for dirs
+      entries.add(match[1].replace(/\/$/, ''));
+    }
+  }
+  return entries;
+}
+
+const lockContent = readFileSync(lockPath, 'utf8');
+const expected = parseLockFile(lockContent);
+
+const actual = new Set(
+  readdirSync(repoRoot).filter(e => !EXCLUDE.has(e))
+);
+
+const missing = [...expected].filter(e => !actual.has(e));
+const extra = [...actual].filter(e => !expected.has(e));
+
+if (missing.length === 0 && extra.length === 0) {
+  console.log('Tree matches lock file. OK');
+  process.exit(0);
+} else {
+  for (const e of missing) console.log(`-${e}`);
+  for (const e of extra) console.log(`+${e}`);
+  process.exit(1);
+}

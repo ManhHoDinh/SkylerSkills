@@ -1,0 +1,19 @@
+{
+  "name": "skyler-skills",
+  "version": "1.2.0-dev",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "validate-all-schemas": "./tools/validate-all-schemas",
+    "verify-tree": "./tools/verify-tree"
+  },
+  "scripts": {
+    "validate": "node tools/validate-all-schemas --strict",
+    "verify-tree": "node tools/verify-tree --against ops/repository-structure.tree.lock"
+  },
+  "devDependencies": {
+    "ajv": "^8.12.0",
+    "ajv-formats": "^3.0.0",
+    "js-yaml": "^4.1.0"
+  }
+}

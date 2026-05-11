@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schema/review.schema.json",
+  "type": "object",
+  "required": ["review_id", "target_id", "target_type", "revision", "score", "state", "issues", "reviewer", "at"],
+  "properties": {
+    "review_id": { "type": "string" },
+    "target_id": { "type": "string" },
+    "target_type": { "enum": ["plan", "output"] },
+    "revision": { "type": "integer", "minimum": 1 },
+    "score": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "state": { "enum": ["APPROVED", "REVISE", "REJECT"] },
+    "reviewer": { "type": "string" },
+    "at": { "type": "string", "format": "date-time" },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "severity", "category", "location", "message", "suggested_fix"],
+        "properties": {
+          "id": { "type": "string" },
+          "severity": { "enum": ["info", "low", "medium", "high", "critical"] },
+          "category": {
+            "enum": [
+              "ambiguity",
+              "dependency",
+              "oversized",
+              "hidden_risk",
+              "scope",
+              "testability",
+              "assumption",
+              "hallucination",
+              "schema",
+              "security",
+              "coupling",
+              "determinism",
+              "coverage",
+              "performance",
+              "cost"
+            ]
+          },
+          "location": { "type": "string" },
+          "message": { "type": "string" },
+          "suggested_fix": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "improvements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "suggestion", "accepted"],
+        "properties": {
+          "id": { "type": "string" },
+          "suggestion": { "type": "string" },
+          "accepted": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

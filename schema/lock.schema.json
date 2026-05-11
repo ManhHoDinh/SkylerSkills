@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schema/lock.schema.json",
+  "type": "object",
+  "required": ["task_id", "agent_id", "claimed_at", "lease_ttl_seconds", "lock_nonce", "signature"],
+  "properties": {
+    "task_id": {
+      "type": "string",
+      "pattern": "^TASK-\\d{4}-\\d{4,}$"
+    },
+    "agent_id": {
+      "type": "string",
+      "pattern": "^agent:[a-z_]+\\.[a-z0-9_-]+$"
+    },
+    "claimed_at": { "type": "string", "format": "date-time" },
+    "renewed_at": { "type": ["string", "null"], "format": "date-time" },
+    "lease_ttl_seconds": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 3600
+    },
+    "lock_nonce": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{32}$"
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^ed25519:[A-Za-z0-9+/=]+$"
+    }
+  }
+}

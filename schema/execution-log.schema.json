@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schema/execution-log.schema.json",
+  "type": "object",
+  "required": ["entry_id", "task_id", "step_id", "at", "level", "event", "payload"],
+  "properties": {
+    "entry_id": { "type": "string" },
+    "task_id":  { "type": "string" },
+    "step_id":  { "type": "string" },
+    "at":       { "type": "string", "format": "date-time" },
+    "level":    { "enum": ["debug", "info", "warn", "error", "fatal"] },
+    "event":    { "enum": ["step_start", "tool_call", "artifact_write", "validator_run", "retry", "blocker", "step_end"] },
+    "payload":  { "type": "object" }
+  },
+  "additionalProperties": false
+}

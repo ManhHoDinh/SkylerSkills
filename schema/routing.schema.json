@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schema/routing.schema.json",
+  "type": "object",
+  "required": ["schema_version", "default_route", "routes"],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "default_route": {
+      "type": "object",
+      "required": ["agent_role"],
+      "properties": {
+        "agent_role": {
+          "enum": ["planner", "reviewer", "executor", "validator", "archivist", "memory_writer", "catalog_builder", "orchestrator"]
+        },
+        "model_hint": {
+          "enum": ["haiku", "sonnet", "opus"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "match", "target", "priority"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^R-[A-Z0-9_-]+$"
+          },
+          "match": {
+            "type": "object",
+            "properties": {
+              "skill_ref": {
+                "type": "string",
+                "description": "Exact skill reference or wildcard form 'PREFIX_*@*.*.*' matches prefix and any version"
+              },
+              "tags_any": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "tags_all": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "model_hint": {
+                "enum": ["haiku", "sonnet", "opus"]
+              },
+              "parallel_safe": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "target": {
+            "type": "object",
+            "required": ["agent_role"],
+            "properties": {
+              "agent_role": {
+                "enum": ["planner", "reviewer", "executor", "validator", "archivist", "memory_writer", "catalog_builder", "orchestrator"]
+              },
+              "affinity": {
+                "type": "string"
+              },
+              "max_concurrency": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "descending; lowest non-zero wins on ties"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

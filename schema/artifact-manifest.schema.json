@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schema/artifact-manifest.schema.json",
+  "type": "object",
+  "required": ["task_id", "generated_at", "artifacts"],
+  "properties": {
+    "task_id":      { "type": "string" },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "step_id", "kind", "path", "hash", "size_bytes", "schema_ref", "reusable"],
+        "properties": {
+          "id":         { "type": "string" },
+          "step_id":    { "type": "string" },
+          "kind":       { "enum": ["file", "module", "schema", "dataset", "report", "decision"] },
+          "path":       { "type": "string" },
+          "hash":       { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+          "size_bytes": { "type": "integer", "minimum": 0 },
+          "schema_ref": { "type": ["string", "null"] },
+          "reusable":   { "type": "boolean" },
+          "downstream_skills": { "type": "array", "items": { "type": "string" } },
+          "tags":       { "type": "array", "items": { "type": "string" } },
+          "signature":  { "type": ["string", "null"], "pattern": "^ed25519:[A-Za-z0-9+/=]+$" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,1 @@
+AI Skills Repository v1.2 — schema-first multi-agent execution framework for capturing, validating, and reusing AI-generated skills, plans, artifacts, and memory entries. All conventions are governed by JSON schemas in schema/_v1/. See .omc/plans/ for the full system design.

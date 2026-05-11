@@ -1,0 +1,5 @@
+schema_version: 1.0.0
+default_route:
+  agent_role: executor
+  model_hint: sonnet
+routes: []

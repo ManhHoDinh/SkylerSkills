@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schema/memory-entry.schema.json",
+  "type": "object",
+  "required": ["entry_id", "type", "content", "source_task_id", "created", "status"],
+  "properties": {
+    "entry_id":       { "type": "string", "pattern": "^(ADR|KI|RK|CONV|ARCH)-\\d{3,}$" },
+    "type": {
+      "enum": [
+        "architecture",
+        "decision",
+        "known_issue",
+        "reusable_knowledge",
+        "convention",
+        "supersession_marker"
+      ]
+    },
+    "content":        { "type": "object" },
+    "source_task_id": { "type": "string" },
+    "created":        { "type": "string", "format": "date-time" },
+    "status": {
+      "enum": ["draft", "pending_review", "active", "deprecated", "superseded", "quarantined"]
+    },
+    "supersedes_id":    { "type": ["string", "null"] },
+    "superseded_by_id": { "type": ["string", "null"] },
+    "tags":             { "type": "array", "items": { "type": "string" } },
+    "confidence":       { "type": "number", "minimum": 0, "maximum": 1 }
+  },
+  "additionalProperties": false
+}

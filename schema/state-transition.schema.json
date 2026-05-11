@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schema/state-transition.schema.json",
+  "type": "object",
+  "required": ["task_id", "from", "to", "on", "at", "actor", "prev_hash", "entry_hash", "signature"],
+  "properties": {
+    "task_id": {
+      "type": "string",
+      "pattern": "^TASK-\\d{4}-\\d{4,}$"
+    },
+    "from": {
+      "type": ["string", "null"],
+      "enum": [
+        "REQUESTED",
+        "PLANNING",
+        "PLAN_REVIEW",
+        "APPROVED",
+        "EXECUTING",
+        "VALIDATING",
+        "OUTPUT_REVIEW",
+        "ARCHIVED",
+        "FAILED",
+        "BLOCKED",
+        "CANCELLED",
+        null
+      ]
+    },
+    "to": {
+      "enum": [
+        "REQUESTED",
+        "PLANNING",
+        "PLAN_REVIEW",
+        "APPROVED",
+        "EXECUTING",
+        "VALIDATING",
+        "OUTPUT_REVIEW",
+        "ARCHIVED",
+        "FAILED",
+        "BLOCKED",
+        "CANCELLED"
+      ]
+    },
+    "on": {
+      "enum": [
+        "planner_claimed",
+        "plan_emitted",
+        "plan_rejected_revise",
+        "plan_approved",
+        "plan_rejected_terminal",
+        "executor_claimed",
+        "execution_complete",
+        "blocker_raised",
+        "blocker_resolved",
+        "unrecoverable_error",
+        "validation_passed",
+        "validation_failed_retry",
+        "validation_failed_terminal",
+        "review_approved",
+        "review_revise",
+        "review_rejected_terminal",
+        "user_cancelled",
+        "lease_expired_reclaim"
+      ]
+    },
+    "at": { "type": "string", "format": "date-time" },
+    "actor": {
+      "type": "string",
+      "pattern": "^agent:[a-z_]+\\.[a-z0-9_-]+$|^user:.+$"
+    },
+    "evidence": { "type": "object" },
+    "notes": { "type": ["string", "null"] },
+    "prev_hash": {
+      "type": "string",
+      "pattern": "^(sha256:[a-f0-9]{64}|0{64})$"
+    },
+    "entry_hash": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^ed25519:[A-Za-z0-9+/=]+$"
+    }
+  }
+}

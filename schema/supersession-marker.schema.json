@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schema/supersession-marker.schema.json",
+  "type": "object",
+  "required": ["marker_id", "type", "old_entry_id", "new_entry_id", "recorded_at", "recorded_by", "reason", "signature"],
+  "properties": {
+    "marker_id":    { "type": "string", "pattern": "^SM-\\d{4}-\\d{4,}$" },
+    "type":         { "const": "supersession_marker" },
+    "old_entry_id": { "type": "string" },
+    "new_entry_id": { "type": "string" },
+    "recorded_at":  { "type": "string", "format": "date-time" },
+    "recorded_by":  { "type": "string", "pattern": "^agent:[a-z_]+\\.[a-z0-9_-]+$" },
+    "reason":       { "type": "string" },
+    "signature":    { "type": "string", "pattern": "^ed25519:[A-Za-z0-9+/=]+$" }
+  },
+  "additionalProperties": false
+}

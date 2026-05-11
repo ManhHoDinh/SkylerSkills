@@ -1,0 +1,109 @@
+#!/usr/bin/env node
+import { readFileSync, readdirSync, existsSync } from 'fs';
+import { resolve, join, basename } from 'path';
+import { createRequire } from 'module';
+
+const require = createRequire(import.meta.url);
+
+const args = process.argv.slice(2);
+const strict = args.includes('--strict');
+const schemaArgIdx = args.indexOf('--schema');
+const singleSchema = schemaArgIdx !== -1 ? args[schemaArgIdx + 1] : null;
+
+const repoRoot = resolve(new URL('.', import.meta.url).pathname, '..');
+const schemaDir = join(repoRoot, 'schema');
+const fixturesDir = join(repoRoot, 'tests', 'fixtures');
+
+async function loadDeps() {
+  const { default: Ajv2020 } = await import('ajv/dist/2020.js');
+  const { default: addFormats } = await import('ajv-formats');
+  const { default: yaml } = await import('js-yaml');
+  return { Ajv2020, addFormats, yaml };
+}
+
+function getSchemaFiles() {
+  if (singleSchema) return [resolve(singleSchema)];
+  return readdirSync(schemaDir)
+    .filter(f => f.endsWith('.schema.json'))
+    .map(f => join(schemaDir, f));
+}
+
+function getFixtures(stem) {
+  const dir = join(fixturesDir, stem);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter(f => /\.(yaml|yml|json)$/.test(f))
+    .map(f => join(dir, f));
+}
+
+function parseFixture(filePath, yaml) {
+  const content = readFileSync(filePath, 'utf8');
+  if (filePath.endsWith('.json')) return JSON.parse(content);
+  return yaml.load(content);
+}
+
+async function main() {
+  const { Ajv2020, addFormats, yaml } = await loadDeps();
+  const ajv = new Ajv2020({ strict, allErrors: true });
+  addFormats(ajv);
+
+  const schemaFiles = getSchemaFiles();
+  let totalFixtures = 0;
+  let passFixtures = 0;
+  let failFixtures = 0;
+  let compileErrors = 0;
+
+  for (const schemaPath of schemaFiles) {
+    const schema = JSON.parse(readFileSync(schemaPath, 'utf8'));
+    const stem = basename(schemaPath).replace('.schema.json', '');
+    const result = { schema: schemaPath, compile: 'pass', fixtures: [] };
+
+    let validate;
+    try {
+      validate = ajv.compile(schema);
+    } catch (err) {
+      result.compile = 'fail';
+      result.compileError = err.message;
+      compileErrors++;
+      console.log(JSON.stringify(result));
+      continue;
+    }
+
+    const fixtures = getFixtures(stem);
+    for (const fixturePath of fixtures) {
+      totalFixtures++;
+      let data;
+      try {
+        data = parseFixture(fixturePath, yaml);
+      } catch (err) {
+        failFixtures++;
+        result.fixtures.push({ path: fixturePath, status: 'fail', errors: [err.message] });
+        continue;
+      }
+
+      const valid = validate(data);
+      if (valid) {
+        passFixtures++;
+        result.fixtures.push({ path: fixturePath, status: 'pass', errors: [] });
+      } else {
+        failFixtures++;
+        result.fixtures.push({ path: fixturePath, status: 'fail', errors: validate.errors });
+      }
+    }
+
+    console.log(JSON.stringify(result));
+  }
+
+  const summary = {
+    totalSchemas: schemaFiles.length,
+    compileErrors,
+    totalFixtures,
+    passFixtures,
+    failFixtures,
+  };
+  console.log('\nSummary:', JSON.stringify(summary, null, 2));
+
+  if (compileErrors > 0 || failFixtures > 0) process.exit(1);
+}
+
+main().catch(err => { console.error(err); process.exit(1); });

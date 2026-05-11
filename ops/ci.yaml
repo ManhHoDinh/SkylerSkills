@@ -1,0 +1,4 @@
+schema_version: 1
+acceptance_jobs: []
+jobs: []
+note: 'See .omc/plans/improvements-v1.2-normalized.yaml section_5_ci_system for the full target shape.'

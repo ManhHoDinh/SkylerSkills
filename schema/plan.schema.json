@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schema/plan.schema.json",
+  "type": "object",
+  "required": [
+    "plan_id",
+    "task_id",
+    "version",
+    "ralplan_dr",
+    "requirements",
+    "acceptance_criteria",
+    "steps",
+    "dependency_graph",
+    "risks",
+    "verification",
+    "adr"
+  ],
+  "properties": {
+    "plan_id": {"type": "string", "pattern": "^PLAN-\\d{4}-\\d{4,}$"},
+    "task_id": {"type": "string", "pattern": "^TASK-\\d{4}-\\d{4,}$"},
+    "version": {"type": "string"},
+    "status": {"enum": ["draft", "in_review", "approved", "rejected", "superseded"]},
+    "ralplan_dr": {
+      "type": "object",
+      "required": ["principles", "decision_drivers", "options"],
+      "properties": {
+        "principles": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 5,
+          "items": {"type": "string"}
+        },
+        "decision_drivers": {
+          "type": "array",
+          "minItems": 3,
+          "items": {"type": "string"}
+        },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "pros", "cons", "invalidation_rationale_if_rejected"],
+            "properties": {
+              "id": {"type": "string"},
+              "name": {"type": "string"},
+              "pros": {"type": "array", "items": {"type": "string"}},
+              "cons": {"type": "array", "items": {"type": "string"}},
+              "invalidation_rationale_if_rejected": {"type": ["string", "null"]}
+            }
+          }
+        }
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "clarifications_needed": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "requirements": {
+      "type": "object",
+      "required": ["summary", "in_scope", "out_of_scope"],
+      "properties": {
+        "summary": {"type": "string"},
+        "in_scope": {"type": "array", "items": {"type": "string"}},
+        "out_of_scope": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "acceptance_criteria": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "statement", "testable", "verify"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^AC-\\d{3,}$"},
+          "statement": {"type": "string"},
+          "testable": {"const": true},
+          "verify": {"type": "string"}
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "step_id",
+          "action",
+          "inputs",
+          "outputs",
+          "depends_on",
+          "validators",
+          "completion_criteria",
+          "failure_states",
+          "estimated_minutes",
+          "skill_ref"
+        ],
+        "properties": {
+          "step_id": {"type": "string", "pattern": "^STEP-\\d{3,}$"},
+          "action": {"type": "string"},
+          "skill_ref": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{2,31}@\\d+\\.\\d+\\.\\d+$"},
+          "inputs": {"type": "array", "items": {"type": "object"}},
+          "outputs": {"type": "array", "items": {"type": "object"}},
+          "depends_on": {
+            "type": "array",
+            "items": {"type": "string", "pattern": "^STEP-\\d{3,}$"}
+          },
+          "validators": {"type": "array", "items": {"type": "string"}},
+          "completion_criteria": {"type": "array", "items": {"type": "string"}},
+          "failure_states": {"type": "array", "items": {"type": "string"}},
+          "estimated_minutes": {"type": "integer", "minimum": 1, "maximum": 240},
+          "parallel_safe": {"type": "boolean"}
+        }
+      }
+    },
+    "dependency_graph": {
+      "type": "object",
+      "required": ["nodes", "edges"],
+      "properties": {
+        "nodes": {"type": "array", "items": {"type": "string"}},
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from", "to", "type"],
+            "properties": {
+              "from": {"type": "string"},
+              "to": {"type": "string"},
+              "type": {"enum": ["data", "ordering", "resource"]}
+            }
+          }
+        }
+      }
+    },
+    "risks": {
+      "type": "array",
+      "minItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["id", "scenario", "likelihood", "impact", "mitigation", "owner"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^R-\\d{3,}$"},
+          "scenario": {"type": "string"},
+          "likelihood": {"enum": ["low", "medium", "high"]},
+          "impact": {"enum": ["low", "medium", "high", "critical"]},
+          "mitigation": {"type": "string"},
+          "owner": {"type": "string"}
+        }
+      }
+    },
+    "verification": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "method", "evidence_required"],
+        "properties": {
+          "id": {"type": "string"},
+          "method": {"enum": ["unit", "integration", "e2e", "manual", "observability", "schema"]},
+          "evidence_required": {"type": "string"}
+        }
+      }
+    },
+    "adr": {
+      "type": "object",
+      "required": ["decision", "drivers", "alternatives", "why_chosen", "consequences", "follow_ups"],
+      "properties": {
+        "decision": {"type": "string"},
+        "drivers": {"type": "array", "items": {"type": "string"}},
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "rejected_because"],
+            "properties": {
+              "name": {"type": "string"},
+              "rejected_because": {"type": "string"}
+            }
+          }
+        },
+        "why_chosen": {"type": "string"},
+        "consequences": {"type": "array", "items": {"type": "string"}},
+        "follow_ups": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}
