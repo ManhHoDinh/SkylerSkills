@@ -1,0 +1,18 @@
+plan_id: PLAN-2026-9003
+task_id: TASK-2026-9003
+version: 1.0.0
+status: draft
+lease_ttl_seconds: 120
+heartbeat_interval: 30
+max_runtime_seconds: 60
+steps:
+  - step_id: STEP-001
+    action: noop
+    skill_ref: NOOP_SKILL@1.0.0
+    inputs: []
+    outputs: []
+    depends_on: []
+    validators: []
+    completion_criteria: ["noop"]
+    failure_states: ["noop_failure"]
+    estimated_minutes: 10

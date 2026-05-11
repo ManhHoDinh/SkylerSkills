@@ -1,0 +1,45 @@
+name: nightly
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch: {}
+
+jobs:
+  bench-sig-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install pynacl pyyaml
+      - run: mkdir -p reports/sig-bench
+      - run: tools/sig-verify-bench --cold --hot --count 1000 --out reports/sig-bench/$GITHUB_RUN_ID.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sig-bench-${{ github.run_id }}
+          path: reports/sig-bench/
+
+  bench-catalog-regen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install pynacl pyyaml
+      - run: mkdir -p reports/catalog-bench
+      - run: tools/catalog-regen-bench --tasks 10000 --out reports/catalog-bench/$GITHUB_RUN_ID.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalog-bench-${{ github.run_id }}
+          path: reports/catalog-bench/
+
+  ac009-replay-determinism:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install pyyaml pynacl
+      - run: tools/replay-bench --task-id ${REPLAY_TASK:-demo-task} --assert byte-identical
+        env:
+          REPLAY_TASK: demo-task

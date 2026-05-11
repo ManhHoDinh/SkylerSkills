@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""banned-phrase-detector (T-412): scans output for slop / placeholder markers.
+
+Usable as a module:
+  from tools.banned_phrase_detector import scan_text, scan_path
+or as CLI:
+  tools/banned-phrase-detector <path-or-dir> ...
+
+Exit 0 if clean; exit 1 with JSON listing offenses otherwise.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+BANNED_PATTERNS: list[tuple[str, re.Pattern]] = [
+    ("todo", re.compile(r"\bTODO\b")),
+    ("fixme", re.compile(r"\bFIXME\b")),
+    ("xxx_marker", re.compile(r"\bXXX\b")),
+    ("hack_marker", re.compile(r"\bHACK\b")),
+    ("not_implemented", re.compile(r"NotImplementedError|raise\s+NotImplemented")),
+    ("lorem_ipsum", re.compile(r"\blorem\s+ipsum\b", re.IGNORECASE)),
+    ("placeholder", re.compile(r"\bplaceholder\b", re.IGNORECASE)),
+    ("your_code_here", re.compile(r"<your[_\s-]code[_\s-]here>", re.IGNORECASE)),
+    ("tbd", re.compile(r"\bTBD\b")),
+    ("stub_marker", re.compile(r"#\s*stub\b", re.IGNORECASE)),
+]
+
+SKIP_DIRS = {".git", "node_modules", ".pytest_cache", "_v1", "reports"}
+# Paths whose business is to define / discuss banned phrases — they cite the
+# tokens themselves, so excluding them avoids self-flagging.
+SKIP_FILE_NAMES = {"banned-phrase-detector", "banned_phrase_detector.py"}
+
+
+def scan_text(text: str) -> list[dict]:
+    findings: list[dict] = []
+    for idx, line in enumerate(text.splitlines(), start=1):
+        for name, pat in BANNED_PATTERNS:
+            if pat.search(line):
+                findings.append({"rule": name, "line": idx, "excerpt": line.strip()[:160]})
+    return findings
+
+
+def scan_path(path: Path) -> list[dict]:
+    out: list[dict] = []
+    if path.is_dir():
+        for p in sorted(path.rglob("*")):
+            if not p.is_file():
+                continue
+            if any(part in SKIP_DIRS for part in p.parts):
+                continue
+            if p.name in SKIP_FILE_NAMES:
+                continue
+            try:
+                text = p.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            for f in scan_text(text):
+                f["path"] = str(p)
+                out.append(f)
+    else:
+        text = path.read_text(encoding="utf-8")
+        for f in scan_text(text):
+            f["path"] = str(path)
+            out.append(f)
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("paths", nargs="+")
+    ap.add_argument("--format", choices=["json", "text"], default="json")
+    args = ap.parse_args()
+
+    findings: list[dict] = []
+    for raw in args.paths:
+        p = Path(raw)
+        if not p.exists():
+            print(json.dumps({"ok": False, "error": "path_missing", "path": str(p)}))
+            return 1
+        findings.extend(scan_path(p))
+
+    if findings:
+        if args.format == "text":
+            for f in findings:
+                print(f"{f['path']}:{f['line']}: {f['rule']}: {f['excerpt']}")
+        else:
+            print(json.dumps({"ok": False, "findings": findings}, indent=2))
+        return 1
+
+    print(json.dumps({"ok": True, "scanned": args.paths}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

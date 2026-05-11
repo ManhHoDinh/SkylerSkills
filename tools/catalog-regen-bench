@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""catalog-regen-bench (T-404): simulate catalog regen over N stub task artifacts.
+
+Each stub is a small dict, canonicalized via canonical_json then hashed.
+A subset is ed25519-signed and verified (mirrors signature_verify_seconds path).
+Emits reports/catalog-bench/<ts>.json with total seconds + per-1k throughput
++ pass/fail vs target_seconds (90) / hard_max_seconds (360).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+import time
+from pathlib import Path
+
+_HERE = Path(__file__).resolve().parent
+_ROOT = _HERE.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from src.crypto.sig import generate_keypair, sign, verify  # noqa: E402
+
+DEFAULT_TARGET = {"target_seconds": 90, "hard_max_seconds": 360}
+
+
+def _canonical(d: dict) -> bytes:
+    return json.dumps(d, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _run(tasks: int, sign_fraction: float) -> dict:
+    sk, pk = generate_keypair()
+    t0 = time.perf_counter()
+    hash_seconds = 0.0
+    sig_verify_seconds = 0.0
+    signed = 0
+    for i in range(tasks):
+        stub = {
+            "task_id": f"T-{i:08x}",
+            "status": "DONE",
+            "skill_id": f"SK_{i % 1000}",
+            "version": "1.0.0",
+            "step_count": (i % 7) + 1,
+        }
+        msg = _canonical(stub)
+        h_t = time.perf_counter()
+        hashlib.sha256(msg).hexdigest()
+        hash_seconds += time.perf_counter() - h_t
+        if (i / tasks) < sign_fraction:
+            s_t = time.perf_counter()
+            sig = sign(msg, sk)
+            assert verify(msg, sig, pk)
+            sig_verify_seconds += time.perf_counter() - s_t
+            signed += 1
+    total = time.perf_counter() - t0
+    return {
+        "tasks": tasks,
+        "signed_tasks": signed,
+        "total_seconds": total,
+        "hash_seconds": hash_seconds,
+        "signature_verify_seconds": sig_verify_seconds,
+        "seconds_per_1k": total * 1000.0 / max(1, tasks),
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tasks", type=int, default=10000)
+    ap.add_argument("--sign-fraction", type=float, default=0.1)
+    ap.add_argument("--out", default=None)
+    args = ap.parse_args()
+
+    measure = _run(args.tasks, args.sign_fraction)
+
+    pass_target = measure["total_seconds"] <= DEFAULT_TARGET["target_seconds"]
+    within_hard_max = measure["total_seconds"] <= DEFAULT_TARGET["hard_max_seconds"]
+
+    report = {
+        "schema_version": 1,
+        "tool": "catalog-regen-bench",
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "measure": measure,
+        "target": DEFAULT_TARGET,
+        "pass_target": pass_target,
+        "within_hard_max": within_hard_max,
+    }
+    if not within_hard_max:
+        report["regression"] = (
+            f"total_seconds {measure['total_seconds']:.2f} > hard_max {DEFAULT_TARGET['hard_max_seconds']}"
+        )
+
+    out_path = args.out
+    if out_path is None:
+        out_dir = _ROOT / "reports" / "catalog-bench"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = str(out_dir / f"{int(time.time())}.json")
+    else:
+        Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2, sort_keys=True)
+
+    print(json.dumps({"ok": within_hard_max, "out": out_path, "total_seconds": measure["total_seconds"]}))
+    return 0 if within_hard_max else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

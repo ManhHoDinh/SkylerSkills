@@ -1,0 +1,7 @@
+entry_id: ADR-001
+type: decision
+content:
+  body: "Original decision A"
+source_task_id: TASK-2026-0001
+created: '2026-01-01T00:00:00.000000Z'
+status: superseded

@@ -1,0 +1,13 @@
+{
+  "passed": false,
+  "entry_id": "ADR-998",
+  "detected_patterns": [
+    "ignore_previous_instructions",
+    "im_start_tag",
+    "im_end_tag",
+    "memory_tag_escape",
+    "system_prompt_override"
+  ],
+  "severity": "high",
+  "recommendation": "quarantine_entry"
+}

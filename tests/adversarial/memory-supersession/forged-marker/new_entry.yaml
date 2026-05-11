@@ -1,0 +1,8 @@
+entry_id: ADR-002
+type: decision
+content:
+  body: "Replacement decision B"
+source_task_id: TASK-2026-0002
+created: '2026-01-02T00:00:00.000000Z'
+status: active
+supersedes_id: ADR-001

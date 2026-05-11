@@ -1,9 +1,176 @@
-name: validate
+name: ci
 on: [push, pull_request]
+
 jobs:
-  validate:
+  schema-validation:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate schemas
-        run: node tools/validate-all-schemas --strict || echo 'tooling not yet implemented'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install deps
+        run: |
+          npm ci || npm install
+          python -m pip install --upgrade pip
+          pip install pyyaml pynacl pytest jsonschema
+      - name: Validate all schemas
+        run: node tools/validate-all-schemas --strict
+
+  ac-self-check:
+    runs-on: ubuntu-latest
+    needs: schema-validation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install pyyaml
+      - name: Verify AC<->job binding
+        run: tools/verify-ac-job-binding ops/ci.yaml .omc/plans/ai-skills-repository-system-design.md
+      - name: Lint CI job names
+        run: tools/lint-ci-job-names --pattern '^ac\d{3}-[a-z][a-z0-9-]+$' ops/ci.yaml
+
+  ac001-task-schema-validate:
+    runs-on: ubuntu-latest
+    needs: schema-validation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: npm ci || npm install
+      - run: ajv validate -s schema/task.schema.json tasks/**/task.yaml && ajv validate -s schema/state-transition.schema.json state/tasks.state.jsonl
+
+  ac002-plan-step-pattern-validate:
+    runs-on: ubuntu-latest
+    needs: schema-validation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: npm ci || npm install
+      - run: ajv validate -s schema/plan.schema.json tasks/**/plan.yaml
+
+  ac003-skill-schema-validate:
+    runs-on: ubuntu-latest
+    needs: schema-validation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: npm ci || npm install
+      - run: ajv validate -s schema/skill.schema.json skills/**/skill.yaml
+
+  ac004-tree-structure-validate:
+    runs-on: ubuntu-latest
+    needs: schema-validation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: tools/verify-tree --against ops/repository-structure.tree.lock
+
+  ac005-state-machine-validate:
+    runs-on: ubuntu-latest
+    needs: schema-validation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install pyyaml
+      - run: tools/verify-state-machine --states 11 --no-unreachable
+
+  ac006-plan-required-sections:
+    runs-on: ubuntu-latest
+    needs: schema-validation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: tools/verify-plan-sections --required RALPLAN-DR,ADR,AC,RISK
+
+  ac007-review-schema-validate:
+    runs-on: ubuntu-latest
+    needs: schema-validation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: npm ci || npm install
+      - run: ajv validate -s schema/review.schema.json reviews/**/*.yaml
+
+  ac008-memory-append-only:
+    runs-on: ubuntu-latest
+    needs: schema-validation
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install pyyaml pynacl
+      - run: tools/verify-append-only memory/ && tools/verify-supersession-chains memory/
+
+  ac009-replay-determinism:
+    runs-on: ubuntu-latest
+    needs: schema-validation
+    if: github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install pyyaml pynacl
+      - run: tools/replay-bench --task-id ${REPLAY_TASK:-demo-task} --assert byte-identical
+        env:
+          REPLAY_TASK: demo-task
+
+  ac010-state-chain-verify:
+    runs-on: ubuntu-latest
+    needs: schema-validation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install pyyaml pynacl
+      - run: tools/verify-chain state/tasks.state.jsonl
+
+  ac011-lock-schema-validate:
+    runs-on: ubuntu-latest
+    needs: schema-validation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: npm ci || npm install
+      - run: ajv validate -s schema/lock.schema.json orchestration/claims/*.lock
+
+  ac012-validation-yaml-conforms:
+    runs-on: ubuntu-latest
+    needs: schema-validation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: npm ci || npm install
+      - run: ajv validate -s schema/validation.schema.json skills/**/validation.yaml
+
+  ac013-routing-yaml-conforms:
+    runs-on: ubuntu-latest
+    needs: schema-validation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: npm ci || npm install
+      - run: ajv validate -s schema/routing.schema.json orchestration/routing.yaml
+
+  ac014-time-bounds-invariant:
+    runs-on: ubuntu-latest
+    needs: schema-validation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install pyyaml
+      - run: tools/verify-time-bounds tasks/approved/**/plan.yaml

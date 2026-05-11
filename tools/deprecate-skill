@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""deprecate-skill (T-416, stub): set status=deprecated on a skill.yaml,
+record reason + replacement, emit memory/known-issues/KI-<NNN>.yaml.
+
+Usage: tools/deprecate-skill SKILL_ID@1.0.0 --reason "<text>" --replacement SKILL_OTHER@1.0.0
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import json
+import re
+import sys
+from pathlib import Path
+
+import yaml
+
+_HERE = Path(__file__).resolve().parent
+_ROOT = _HERE.parent
+
+SKILL_REF = re.compile(r"^([A-Z][A-Z0-9_]{2,31})@(\d+\.\d+\.\d+)$")
+
+
+def _next_ki_id(ki_dir: Path) -> str:
+    ki_dir.mkdir(parents=True, exist_ok=True)
+    existing = sorted(ki_dir.glob("KI-*.yaml"))
+    nums = []
+    for p in existing:
+        m = re.match(r"KI-(\d+)\.yaml$", p.name)
+        if m:
+            nums.append(int(m.group(1)))
+    nxt = max(nums) + 1 if nums else 1
+    return f"KI-{nxt:03d}"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("skill_ref", help="SKILL_ID@MAJOR.MINOR.PATCH")
+    ap.add_argument("--reason", required=True)
+    ap.add_argument("--replacement", default=None, help="SKILL_ID@MAJOR.MINOR.PATCH")
+    ap.add_argument("--repo-root", default=str(_ROOT))
+    args = ap.parse_args()
+
+    m = SKILL_REF.match(args.skill_ref)
+    if not m:
+        print(json.dumps({"ok": False, "error": "bad_skill_ref"}))
+        return 1
+    skill_id = m.group(1)
+    version = m.group(2)
+
+    root = Path(args.repo_root)
+    skill_yaml = root / "skills" / f"{skill_id}@{version}" / "skill.yaml"
+    if not skill_yaml.exists():
+        # Tolerate flat layout: skills/<skill_id>/skill.yaml
+        skill_yaml = root / "skills" / skill_id / "skill.yaml"
+    if not skill_yaml.exists():
+        print(json.dumps({"ok": False, "error": "skill_yaml_missing", "looked_for": str(skill_yaml)}))
+        return 1
+
+    data = yaml.safe_load(skill_yaml.read_text(encoding="utf-8")) or {}
+    data["status"] = "deprecated"
+    data.setdefault("deprecation", {})
+    data["deprecation"].update({
+        "deprecated_at": _dt.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "reason": args.reason,
+        "replacement": args.replacement,
+    })
+    skill_yaml.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    ki_dir = root / "memory" / "known-issues"
+    ki_id = _next_ki_id(ki_dir)
+    ki_path = ki_dir / f"{ki_id}.yaml"
+    ki_entry = {
+        "entry_id": ki_id,
+        "type": "known_issue",
+        "skill_ref": f"{skill_id}@{version}",
+        "status": "deprecated",
+        "reason": args.reason,
+        "replacement": args.replacement,
+        "recorded_at": _dt.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    ki_path.write_text(yaml.safe_dump(ki_entry, sort_keys=False), encoding="utf-8")
+
+    print(json.dumps({
+        "ok": True,
+        "skill_yaml": str(skill_yaml),
+        "known_issue": str(ki_path),
+    }))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

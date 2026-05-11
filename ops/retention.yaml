@@ -1,3 +1,9 @@
+schema_version: 1
 memory_archive_window_days: 365
 schema_v_retention_window_days: 730
 log_rotation_monthly: true
+
+# Phase 4 hardening additions:
+signature_archive_window_days: 730
+audit_log_compression_after_days: 30
+fixture_retention_days: 365

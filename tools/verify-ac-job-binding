@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""verify-ac-job-binding (T-401).
+
+Parses ops/ci.yaml.acceptance_jobs[] and parent plan's acceptance_criteria.
+Asserts:
+  - set(acceptance_jobs[*].ac_id) == set(parent.acceptance_criteria[*].id)
+  - acceptance_jobs[*].command == parent.acceptance_criteria[*].verify (byte-equal)
+  - no duplicate ac_id
+  - no duplicate job_name
+
+Exit 0 on pass; non-zero with structured JSON on failure.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+import yaml
+
+_AC_ITEM_RE = re.compile(
+    r"-\s*id:\s*(AC-\d{3})\s*\n"
+    r"\s*statement:\s*(.+?)\n"
+    r"\s*testable:\s*(true|false)\s*\n"
+    r"\s*verify:\s*(.+?)\s*(?=\n\s*-\s*id:|\n```|\Z)",
+    re.DOTALL,
+)
+
+
+def _load_ci(ci_path: Path) -> dict:
+    with ci_path.open("r", encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
+
+
+def _strip_verify_quotes(raw: str) -> str:
+    raw = raw.strip()
+    # Double-quoted YAML scalar.
+    if raw.startswith('"') and raw.endswith('"') and len(raw) >= 2:
+        return raw[1:-1]
+    # Single-quoted YAML scalar.
+    if raw.startswith("'") and raw.endswith("'") and len(raw) >= 2:
+        return raw[1:-1].replace("''", "'")
+    return raw
+
+
+def _load_parent_ac(plan_path: Path) -> list[dict]:
+    text = plan_path.read_text(encoding="utf-8")
+    # Parse the documented Acceptance Criteria block — the fenced YAML there
+    # uses inline mappings with un-quoted pipes ('state: APPROVED|REVISE|REJECT')
+    # that confuse yaml.safe_load, so walk per-item by regex instead.
+    items: list[dict] = []
+    for m in _AC_ITEM_RE.finditer(text):
+        items.append({
+            "id": m.group(1),
+            "statement": m.group(2).strip(),
+            "testable": m.group(3) == "true",
+            "verify": _strip_verify_quotes(m.group(4)),
+        })
+    return items
+
+
+def _fail(reason: str, **extra) -> None:
+    payload = {"ok": False, "error": reason, **extra}
+    print(json.dumps(payload, sort_keys=True))
+    sys.exit(1)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("ci_yaml")
+    ap.add_argument("parent_plan")
+    args = ap.parse_args()
+
+    ci_path = Path(args.ci_yaml)
+    plan_path = Path(args.parent_plan)
+    if not ci_path.exists():
+        _fail("ci_yaml_missing", path=str(ci_path))
+    if not plan_path.exists():
+        _fail("parent_plan_missing", path=str(plan_path))
+
+    ci = _load_ci(ci_path)
+    jobs = list(ci.get("acceptance_jobs") or [])
+    if not jobs:
+        _fail("no_acceptance_jobs_in_ci")
+
+    ac_list = _load_parent_ac(plan_path)
+    if not ac_list:
+        _fail("no_acceptance_criteria_in_parent_plan")
+
+    # Duplicate detection.
+    ac_ids = [j["ac_id"] for j in jobs]
+    job_names = [j["job_name"] for j in jobs]
+    dup_ids = sorted({x for x in ac_ids if ac_ids.count(x) > 1})
+    dup_names = sorted({x for x in job_names if job_names.count(x) > 1})
+    if dup_ids:
+        _fail("duplicate_ac_ids", duplicates=dup_ids)
+    if dup_names:
+        _fail("duplicate_job_names", duplicates=dup_names)
+
+    parent_index = {ac["id"]: ac for ac in ac_list}
+    ci_ids = set(ac_ids)
+    parent_ids = set(parent_index.keys())
+    missing_in_ci = sorted(parent_ids - ci_ids)
+    extra_in_ci = sorted(ci_ids - parent_ids)
+    if missing_in_ci or extra_in_ci:
+        _fail(
+            "ac_id_set_mismatch",
+            missing_in_ci=missing_in_ci,
+            extra_in_ci=extra_in_ci,
+        )
+
+    mismatches = []
+    for job in jobs:
+        ac_id = job["ac_id"]
+        cmd = job["command"]
+        verify = parent_index[ac_id].get("verify")
+        if verify != cmd:
+            mismatches.append({
+                "ac_id": ac_id,
+                "ci_command": cmd,
+                "parent_verify": verify,
+            })
+    if mismatches:
+        _fail("command_verify_mismatch", mismatches=mismatches)
+
+    naming_pattern = re.compile(r"^ac\d{3}-[a-z][a-z0-9-]+$")
+    bad_names = [n for n in job_names if not naming_pattern.match(n)]
+    if bad_names:
+        _fail("job_name_pattern_violation", bad_names=bad_names)
+
+    print(json.dumps({"ok": True, "ac_count": len(ac_list), "jobs": len(jobs)}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

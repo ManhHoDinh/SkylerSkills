@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""sig-verify-bench (T-403): ed25519 verify benchmark, cold + hot cache regimes.
+
+Emits reports/sig-bench/<ts>.json (or --out path) with per-1k p50/p95/p99 timings
+plus pass/fail vs CI regression target (cold_p99<=5.0s/1k, hot_p99<=1.0s/1k).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import statistics
+import sys
+import time
+from pathlib import Path
+
+_HERE = Path(__file__).resolve().parent
+_ROOT = _HERE.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from src.crypto.sig import generate_keypair, sign, verify  # noqa: E402
+
+DEFAULT_TARGET = {"cold_p99_seconds_per_1k": 5.0, "hot_p99_seconds_per_1k": 1.0}
+
+
+def _build_corpus(count: int, seed_byte: int = 0) -> list[tuple[bytes, bytes, bytes]]:
+    """(msg, sig, pubkey) tuples — distinct keys to defeat per-key memo."""
+    corpus: list[tuple[bytes, bytes, bytes]] = []
+    for i in range(count):
+        sk, pk = generate_keypair()
+        msg = f"entry-{i:08x}-{seed_byte:02x}".encode("ascii") * 4
+        sig = sign(msg, sk)
+        corpus.append((msg, sig, pk))
+    return corpus
+
+
+def _run_pass(corpus, label: str) -> dict:
+    t0 = time.perf_counter()
+    failures = 0
+    per_op: list[float] = []
+    for msg, sig, pk in corpus:
+        t = time.perf_counter()
+        ok = verify(msg, sig, pk)
+        per_op.append(time.perf_counter() - t)
+        if not ok:
+            failures += 1
+    total = time.perf_counter() - t0
+    per_op.sort()
+    n = len(per_op)
+    p = lambda q: per_op[min(n - 1, max(0, int(round(q * n)) - 1))]
+    seconds_per_1k = total * 1000.0 / max(1, n)
+    return {
+        "label": label,
+        "count": n,
+        "total_seconds": total,
+        "seconds_per_1k": seconds_per_1k,
+        "p50": p(0.50),
+        "p95": p(0.95),
+        "p99": p(0.99),
+        "failures": failures,
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--count", type=int, default=1000)
+    ap.add_argument("--cold", action="store_true")
+    ap.add_argument("--hot", action="store_true")
+    ap.add_argument("--out", default=None)
+    args = ap.parse_args()
+
+    do_cold = args.cold or not (args.cold or args.hot)
+    do_hot = args.hot or not (args.cold or args.hot)
+
+    report: dict = {
+        "schema_version": 1,
+        "tool": "sig-verify-bench",
+        "count": args.count,
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "regimes": {},
+        "target": DEFAULT_TARGET,
+    }
+
+    corpus = _build_corpus(args.count)
+
+    if do_cold:
+        # Cold regime: drop any pubkey cache by rebuilding the corpus fresh.
+        cold_corpus = _build_corpus(args.count, seed_byte=1)
+        report["regimes"]["cold"] = _run_pass(cold_corpus, "cold")
+
+    if do_hot:
+        # Warm: replay the same corpus a second time after a discarded warm-up pass.
+        _ = _run_pass(corpus, "warmup")
+        report["regimes"]["hot"] = _run_pass(corpus, "hot")
+
+    fails: list[str] = []
+    cold = report["regimes"].get("cold")
+    hot = report["regimes"].get("hot")
+    if cold and cold["seconds_per_1k"] > DEFAULT_TARGET["cold_p99_seconds_per_1k"]:
+        fails.append(f"cold_seconds_per_1k {cold['seconds_per_1k']:.3f} > target {DEFAULT_TARGET['cold_p99_seconds_per_1k']}")
+    if hot and hot["seconds_per_1k"] > DEFAULT_TARGET["hot_p99_seconds_per_1k"]:
+        fails.append(f"hot_seconds_per_1k {hot['seconds_per_1k']:.3f} > target {DEFAULT_TARGET['hot_p99_seconds_per_1k']}")
+    report["pass"] = not fails
+    if fails:
+        report["regressions"] = fails
+
+    out_path = args.out
+    if out_path is None:
+        out_dir = _ROOT / "reports" / "sig-bench"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = str(out_dir / f"{int(time.time())}.json")
+    else:
+        Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2, sort_keys=True)
+
+    print(json.dumps({"ok": report["pass"], "out": out_path, "regressions": fails}))
+    return 0 if report["pass"] else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

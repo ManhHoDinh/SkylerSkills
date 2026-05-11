@@ -1,4 +1,115 @@
 schema_version: 1
-acceptance_jobs: []
-jobs: []
-note: 'See .omc/plans/improvements-v1.2-normalized.yaml section_5_ci_system for the full target shape.'
+# CI system definition per .omc/plans/improvements-v1.2-normalized.yaml section_5_ci_system.
+# Two top-level arrays:
+#   jobs[]              — meta + bench + lint + cross-ref jobs
+#   acceptance_jobs[]   — 1:1 binding from acceptance_criteria[*].id to ac<NNN>-<slug>
+# tools/verify-ac-job-binding enforces that acceptance_jobs[*].command is byte-equal
+# to acceptance_criteria[*].verify in the parent plan and that ac_id/job_name are unique.
+
+jobs:
+  - name: ci-schema-validation-yaml
+    triggers: [push, pull_request]
+    validates: [schema_correctness_validation_yaml]
+    command: "ajv validate -s schema/validation.schema.json skills/**/validation.yaml"
+    failure_mode: block_merge
+    source: I-2
+    blocks_merge: true
+  - name: ci-schema-routing-yaml
+    triggers: [push, pull_request]
+    validates: [schema_correctness_routing_yaml]
+    command: "ajv validate -s schema/routing.schema.json orchestration/routing.yaml"
+    failure_mode: block_merge
+    source: I-2
+    blocks_merge: true
+  - name: ci-schema-all
+    triggers: [push, pull_request]
+    validates: [schema_correctness_all_artifacts]
+    command: "tools/validate-all-schemas --strict"
+    failure_mode: block_merge
+    source: I-2_and_I-5
+    blocks_merge: true
+  - name: ci-xref-skill-validators
+    triggers: [push, pull_request]
+    validates: [validator_target_resolves_to_skill_output]
+    command: "tools/xref-validators --skills skills/ --schema schema/skill.schema.json"
+    failure_mode: block_merge
+    source: I-2
+    blocks_merge: true
+  - name: ci-self-check-ac-job-binding
+    triggers: [push, pull_request]
+    validates: [ac_to_ci_job_1to1, command_equality, no_duplicate_job_names]
+    command: "tools/verify-ac-job-binding ops/ci.yaml .omc/plans/ai-skills-repository-system-design.md"
+    failure_mode: block_merge
+    source: I-5
+    blocks_merge: true
+  - name: ci-self-check-time-bounds
+    triggers: [push, pull_request]
+    validates: [time_bound_ordering_invariant]
+    command: "tools/verify-time-bounds tasks/approved/**/plan.yaml"
+    failure_mode: block_merge
+    source: I-3
+    blocks_merge: true
+  - name: ci-lint-job-names
+    triggers: [push, pull_request]
+    validates: [naming_convention_acNNN_slug]
+    command: "tools/lint-ci-job-names --pattern '^ac\\d{3}-[a-z][a-z0-9-]+$' ops/ci.yaml"
+    failure_mode: block_merge
+    source: I-5
+    blocks_merge: true
+  - name: ci-memory-append-only
+    triggers: [push, pull_request]
+    validates: [memory_append_only_outside_staging]
+    command: "tools/verify-append-only memory/"
+    failure_mode: block_merge
+    source: I-4
+    blocks_merge: true
+  - name: ci-memory-supersession-chain
+    triggers: [push, pull_request]
+    validates: [supersession_marker_chain_integrity, signature_validity]
+    command: "tools/verify-supersession-chains memory/"
+    failure_mode: block_merge
+    source: I-4
+    blocks_merge: true
+  - name: bench-sig-verify
+    triggers: [pull_request_when_schema_or_keys_change, nightly]
+    validates: [signature_verify_p99_cold, signature_verify_p99_hot]
+    command: "tools/sig-verify-bench --cold --hot --count 1000 --out reports/sig-bench/$BUILD_ID.json"
+    failure_mode: block_merge_on_regression_vs_target
+    source: I-1
+    blocks_merge: conditional
+    regression_target:
+      cold_p99_seconds_per_1k: 5.0
+      hot_p99_seconds_per_1k: 1.0
+  - name: bench-catalog-regen
+    triggers: [nightly]
+    validates: [catalog_regen_p99_at_10k_tasks_including_signatures]
+    command: "tools/catalog-regen-bench --tasks 10000 --out reports/catalog-bench/$BUILD_ID.json"
+    failure_mode: alert_only_below_hard_max
+    source: I-1
+    blocks_merge: false
+    regression_target:
+      target_seconds: 90
+      hard_max_seconds: 360
+  - name: ac-evidence-report
+    triggers: [post_run]
+    validates: [audit_evidence_per_ac]
+    command: "tools/render-ac-report --runs 30 --out reports/ac/$BUILD_ID/index.html"
+    failure_mode: alert_only
+    source: I-5
+    blocks_merge: false
+
+acceptance_jobs:
+  - {ac_id: AC-001, job_name: ac001-task-schema-validate,       command: "ajv validate -s schema/task.schema.json tasks/**/task.yaml && ajv validate -s schema/state-transition.schema.json state/tasks.state.jsonl"}
+  - {ac_id: AC-002, job_name: ac002-plan-step-pattern-validate, command: "ajv validate -s schema/plan.schema.json tasks/**/plan.yaml"}
+  - {ac_id: AC-003, job_name: ac003-skill-schema-validate,      command: "ajv validate -s schema/skill.schema.json skills/**/skill.yaml"}
+  - {ac_id: AC-004, job_name: ac004-tree-structure-validate,    command: "tools/verify-tree --against ops/repository-structure.tree.lock"}
+  - {ac_id: AC-005, job_name: ac005-state-machine-validate,     command: "tools/verify-state-machine --states 11 --no-unreachable"}
+  - {ac_id: AC-006, job_name: ac006-plan-required-sections,     command: "tools/verify-plan-sections --required RALPLAN-DR,ADR,AC,RISK"}
+  - {ac_id: AC-007, job_name: ac007-review-schema-validate,     command: "ajv validate -s schema/review.schema.json reviews/**/*.yaml"}
+  - {ac_id: AC-008, job_name: ac008-memory-append-only,         command: "tools/verify-append-only memory/ && tools/verify-supersession-chains memory/"}
+  - {ac_id: AC-009, job_name: ac009-replay-determinism,         command: "tools/replay-bench --task-id $REPLAY_TASK --assert byte-identical"}
+  - {ac_id: AC-010, job_name: ac010-state-chain-verify,         command: "tools/verify-chain state/tasks.state.jsonl"}
+  - {ac_id: AC-011, job_name: ac011-lock-schema-validate,       command: "ajv validate -s schema/lock.schema.json orchestration/claims/*.lock"}
+  - {ac_id: AC-012, job_name: ac012-validation-yaml-conforms,   command: "ajv validate -s schema/validation.schema.json skills/**/validation.yaml"}
+  - {ac_id: AC-013, job_name: ac013-routing-yaml-conforms,      command: "ajv validate -s schema/routing.schema.json orchestration/routing.yaml"}
+  - {ac_id: AC-014, job_name: ac014-time-bounds-invariant,      command: "tools/verify-time-bounds tasks/approved/**/plan.yaml"}

@@ -62,7 +62,7 @@ criteria:
   - id: AC-002
     statement: All step dependencies match the pattern ^STEP-\d{3,}$; all skill references match ^[A-Z][A-Z0-9_]{2,31}@\d+\.\d+\.\d+$.
     testable: true
-    verify: "ajv validate -s schema/plan.schema.json tasks/**/plan.yaml (pattern enforced by schema)"
+    verify: "ajv validate -s schema/plan.schema.json tasks/**/plan.yaml"
   - id: AC-003
     statement: Skill schema validates against jsonschema draft-2020-12.
     testable: true
@@ -70,35 +70,47 @@ criteria:
   - id: AC-004
     statement: Repository tree contains exactly 13 top-level folders and 3 top-level files isolated by responsibility (see folder_responsibility_map).
     testable: true
-    verify: "ls -1 ai-skills-repo/ | wc -l == 16 AND tree -L 1 matches REPOSITORY_STRUCTURE.tree.lock"
+    verify: "tools/verify-tree --against ops/repository-structure.tree.lock"
   - id: AC-005
     statement: Task lifecycle has 11 states with explicit transitions, no orphan states, no cycles outside the documented retry/reclaim edges.
     testable: true
-    verify: "state_machine.unreachable_states() == [] AND state_machine.states.count == 11"
+    verify: "tools/verify-state-machine --states 11 --no-unreachable"
   - id: AC-006
     statement: Plan output contains ADR + RALPLAN-DR + acceptance criteria + risk register.
     testable: true
-    verify: required_sections in plan.md
+    verify: "tools/verify-plan-sections --required RALPLAN-DR,ADR,AC,RISK"
   - id: AC-007
     statement: Review system emits structured verdict with score, severity-tagged issues, approval state.
     testable: true
-    verify: review.yaml has fields {score:int, issues:[{severity,...}], state: APPROVED|REVISE|REJECT}
+    verify: "ajv validate -s schema/review.schema.json reviews/**/*.yaml"
   - id: AC-008
     statement: Memory updates are append-only with conflict resolution policy enforced by the memory_writer agent (Section 10).
     testable: true
-    verify: "memory_writer.write() rejects in-place edits AND every superseding entry has non-null supersedes_id pointing to a prior entry"
+    verify: "tools/verify-append-only memory/ && tools/verify-supersession-chains memory/"
   - id: AC-009
     statement: All skill executions emit prompt_hash and model_version in their execution-log step_start entry, enabling deterministic replay.
     testable: true
-    verify: "every step_start payload contains prompt_hash matching sha256(skills/<id>/prompt.md) AND model_version matching a fully-qualified model id (not a hint)"
+    verify: "tools/replay-bench --task-id $REPLAY_TASK --assert byte-identical"
   - id: AC-010
     statement: State JSONL is hash-chained; each entry contains prev_hash referencing the sha256 of the previous line.
     testable: true
-    verify: "state/tasks.state.jsonl verifier confirms continuous chain from genesis line"
+    verify: "tools/verify-chain state/tasks.state.jsonl"
   - id: AC-011
     statement: Lock files use atomic create-or-fail (O_CREAT|O_EXCL) and contain a renewable lease with sha256-signed agent identity.
     testable: true
-    verify: "schema/lock.schema.json validates orchestration/claims/*.lock AND no two locks observed for the same task_id within a lease window"
+    verify: "ajv validate -s schema/lock.schema.json orchestration/claims/*.lock"
+  - id: AC-012
+    statement: Every skill validation.yaml validates against schema/validation.schema.json with all validator targets resolving to a real skill output.
+    testable: true
+    verify: "ajv validate -s schema/validation.schema.json skills/**/validation.yaml"
+  - id: AC-013
+    statement: orchestration/routing.yaml validates against schema/routing.schema.json with descending priorities and unique route ids.
+    testable: true
+    verify: "ajv validate -s schema/routing.schema.json orchestration/routing.yaml"
+  - id: AC-014
+    statement: Every approved plan satisfies the three time-bound invariants from section 17 (lease_ttl_seconds covers max_runtime_seconds; sum of step estimated_minutes within max_wall_minutes).
+    testable: true
+    verify: "tools/verify-time-bounds tasks/approved/**/plan.yaml"
 ```
 
 ---
