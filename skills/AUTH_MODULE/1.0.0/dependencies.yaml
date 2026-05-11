@@ -1,0 +1,10 @@
+skill_id: AUTH_MODULE
+version: 1.0.0
+skills:
+  - PROJECT_SCAFFOLD@1.0.0
+tools:
+  - tools/release-skill
+memory:
+  - reusable_knowledge
+artifacts:
+  - scaffold

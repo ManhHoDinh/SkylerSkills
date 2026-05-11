@@ -1,0 +1,8 @@
+skill_id: PROJECT_SCAFFOLD
+version: 1.0.0
+skills: []
+tools:
+  - tools/release-skill
+memory:
+  - reusable_knowledge
+artifacts: []

@@ -1,0 +1,108 @@
+dependencies:
+  artifacts: []
+  memory: []
+  skills:
+  - PROJECT_SCAFFOLD@1.0.0
+  tools:
+  - tools/release-skill
+execution:
+  agent_role: executor
+  max_runtime_seconds: 600
+  model_hint: sonnet
+  model_version: claude-sonnet-4-6
+  modes:
+  - autonomous
+  - replay
+  parallel_safe: true
+  params:
+    seed: 1
+    temperature: 0
+    top_p: 1
+  prompt_hash: sha256:af667778ba0499bd0e3e85267b4656b2cb6fd633822a9257f0ed02fb5c5f7646
+  prompt_ref: prompt.md
+  reproducibility:
+    deterministic: true
+    env_snapshot_ref: null
+failure_handling:
+  escalation:
+    after_attempts: 1
+    to: orchestrator
+  retry:
+    backoff_seconds: 0
+    max_attempts: 1
+    retry_on:
+    - transient
+  rollback:
+    enabled: false
+    strategy: none
+interface:
+  inputs:
+  - description: artifact ref of upstream scaffold.json
+    name: scaffold_ref
+    required: true
+    schema_ref: schema/artifact-manifest.schema.json
+    type: ref
+  - description: one of password, oauth2, api_key
+    name: auth_strategy
+    required: true
+    type: string
+  - default: 3600
+    description: session lifetime in seconds
+    name: session_ttl_seconds
+    required: false
+    type: integer
+  outputs:
+  - artifact: true
+    description: auth_module.json artifact listing files and sha256 hashes
+    name: auth_module
+    schema_ref: schema/artifact-manifest.schema.json
+    type: file
+lifecycle:
+  history:
+  - at: '2026-05-11T00:00:00Z'
+    change: initial bootstrap skill
+    version: 1.0.0
+  state: active
+memory_updates:
+- action: append
+  target: reusable_knowledge
+  when: on_success
+metadata:
+  created: '2026-05-11T00:00:00Z'
+  name: AUTH_MODULE
+  owner: executor.signer
+  status: active
+  summary: Generates a minimal authentication module on top of an existing project
+    scaffold for a chosen auth strategy.
+  tags:
+  - bootstrap
+  - auth
+  - executor
+  updated: '2026-05-11T00:00:00Z'
+reusable_assets:
+- id: auth-module-prompt
+  kind: prompt
+  path: prompt.md
+review_requirements:
+  output_review:
+    min_score: 80
+    required: true
+    reviewer_role: reviewer
+  plan_review:
+    min_score: 80
+    required: false
+    reviewer_role: reviewer
+signature: ed25519:tTKLigajoPoHwDp8/vf84pJ6S1mMvcWUnAlH64p5+JPc6nuIFMTdxHn3HYsuT0PBrjEmvdV7NRU1OBSMVmJVBQ==
+signed_by: executor.signer
+skill_id: AUTH_MODULE
+validation:
+  thresholds:
+    max_severity_allowed: low
+    min_pass_rate: 1.0
+  validators:
+  - id: V-1
+    params:
+      golden: tests/golden/output.yaml
+    target: auth_module
+    type: golden_diff
+version: 1.0.0

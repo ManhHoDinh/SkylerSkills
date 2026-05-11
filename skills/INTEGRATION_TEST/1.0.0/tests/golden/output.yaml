@@ -1,0 +1,8 @@
+scaffold_ref: artifact:scaffold:hello-svc:1
+auth_ref: artifact:auth_module:hello-svc:1
+coverage_target: '0.8'
+tests:
+  - path: tests/integration/test_auth_flow.py
+    sha256: 0000000000000000000000000000000000000000000000000000000000000020
+  - path: tests/integration/test_scaffold_smoke.py
+    sha256: 0000000000000000000000000000000000000000000000000000000000000021

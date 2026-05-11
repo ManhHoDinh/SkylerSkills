@@ -1,0 +1,11 @@
+skill_id: INTEGRATION_TEST
+version: 1.0.0
+skills:
+  - AUTH_MODULE@1.0.0
+tools:
+  - tools/release-skill
+memory:
+  - reusable_knowledge
+artifacts:
+  - scaffold
+  - auth_module

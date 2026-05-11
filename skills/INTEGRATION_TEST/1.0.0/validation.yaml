@@ -1,0 +1,24 @@
+skill_id: INTEGRATION_TEST
+schema_version: 1.0.0
+validators:
+  - id: V-ITEST-GOLDEN
+    type: golden_diff
+    target: integration_test
+    severity_on_fail: high
+    params:
+      golden: tests/golden/output.yaml
+    timeout_seconds: 30
+    retry_on_transient: false
+  - id: V-ITEST-MISSING-INPUT
+    type: schema
+    target: inputs
+    severity_on_fail: critical
+    params:
+      schema: schema/skill.schema.json
+    timeout_seconds: 5
+thresholds:
+  min_pass_rate: 1.0
+  max_severity_allowed: low
+  block_on_validator_ids:
+    - V-ITEST-GOLDEN
+    - V-ITEST-MISSING-INPUT

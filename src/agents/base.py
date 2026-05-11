@@ -124,14 +124,18 @@ class BaseAgent:
             return READ_ALWAYS_ALLOWED
         if mode != "write":
             return False
-        # Normalize: strip repo-root prefix if any; we expect repo-relative paths.
         rel = path
         try:
             rel = str(Path(path).as_posix())
         except Exception:
             rel = path
+        rel = rel.rstrip("/")
         prefixes = ROLE_ALLOWED_WRITE_PREFIXES.get(self.role, ())
-        return any(rel.startswith(pref) for pref in prefixes)
+        for pref in prefixes:
+            p = pref.rstrip("/")
+            if rel == p or rel.startswith(p + "/"):
+                return True
+        return False
 
     def require_permission(self, path: str, mode: str) -> None:
         if not self.check_permissions(path, mode):

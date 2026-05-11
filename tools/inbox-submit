@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""CLI: sign request.yaml + submit into tasks/inbox/ (T-314).
+
+Usage:
+  tools/inbox-submit <request.yaml> --signing-agent-id <id> [--inbox-dir DIR] [--no-sign]
+
+Default behavior (no --no-sign):
+  1. Load request.yaml.
+  2. If --signing-agent-id given: re-sign (overwriting any existing 'signature').
+     Writes the signed YAML back to the source path.
+  3. Validate against schema/request.schema.json + verify signature.
+  4. Atomically place into <inbox-dir>/<request_id>.yaml.
+
+With --no-sign the file is taken as-is (must already carry a valid signature).
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import yaml
+
+_HERE = Path(__file__).resolve().parent
+_ROOT = _HERE.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from src.inbox.auth import (  # noqa: E402
+    InboxAuthError,
+    load_request,
+    sign_request,
+    submit_request,
+    validate_request,
+    verify_request_signature,
+)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Sign + submit a request.yaml to the inbox.")
+    ap.add_argument("request_yaml")
+    ap.add_argument("--signing-agent-id", default=None,
+                    help="agent id under ops/keys/ used to sign the request")
+    ap.add_argument("--inbox-dir", default="tasks/inbox",
+                    help="destination inbox directory (default: tasks/inbox)")
+    ap.add_argument("--no-sign", action="store_true",
+                    help="skip signing; assume request.yaml is already signed")
+    args = ap.parse_args()
+
+    req_path = Path(args.request_yaml)
+    try:
+        body = load_request(req_path)
+    except InboxAuthError as e:
+        print(f"load failed: {e}", file=sys.stderr)
+        return 2
+
+    if not args.no_sign:
+        if not args.signing_agent_id:
+            print("error: --signing-agent-id required unless --no-sign passed", file=sys.stderr)
+            return 2
+        try:
+            sign_request(body, args.signing_agent_id)
+        except FileNotFoundError as e:
+            print(f"signing failed: {e}", file=sys.stderr)
+            return 3
+        req_path.write_text(yaml.safe_dump(body, sort_keys=True), encoding="utf-8")
+
+    try:
+        validate_request(body)
+        verify_request_signature(body)
+    except InboxAuthError as e:
+        print(f"validation failed: {e}", file=sys.stderr)
+        return 4
+
+    try:
+        dest = submit_request(req_path, inbox_dir=Path(args.inbox_dir))
+    except InboxAuthError as e:
+        print(f"submission failed: {e}", file=sys.stderr)
+        return 5
+
+    print(f"submitted: {dest}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -209,8 +209,10 @@ def test_reclaim_replaces_lock_atomically(repo_sandbox, monkeypatch):
         transitions.append(kwargs)
 
     import types
+    import src.state_machine as _sm_pkg
     fake_writer = types.SimpleNamespace(append_transition=fake_emit)
     monkeypatch.setitem(sys.modules, "src.state_machine.writer", fake_writer)
+    monkeypatch.setattr(_sm_pkg, "writer", fake_writer, raising=False)
 
     new_lock = fs_lock.reclaim(
         task_id="TASK-2026-0010",

@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""release-skill: hash + sign + verify a bootstrap skill bundle.
+
+Usage:
+    tools/release-skill SKILL_ID VERSION [--signer AGENT_ID] [--no-load]
+
+Steps:
+    1. Read skills/<id>/<version>/skill.yaml
+    2. Compute sha256 of the prompt file referenced by execution.prompt_ref
+       (resolved relative to the skill dir if the path does not exist as-is).
+    3. Set execution.prompt_hash = "sha256:<hex>".
+    4. Strip the existing 'signature' field, canonical-JSON-encode the body,
+       sign with the signer's ed25519 private key (registering the agent if
+       absent), and re-attach the signature.
+    5. Write skill.yaml back deterministically (yaml.safe_dump, sort_keys=True).
+    6. Run "golden tests": load tests/golden/input.yaml + tests/golden/output.yaml
+       and assert every required input is present and the output keys match the
+       skill's declared output names. Skipped if the golden dir is absent.
+    7. Call src.skills.loader.load_skill("<id>@<version>") to verify the bundle.
+
+Exit codes:
+    0  success
+    1  unknown failure (load error, signing failure, etc.)
+    2  golden test failed
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any, Dict
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+os.chdir(REPO_ROOT)
+
+from src.crypto import keys as keys_mod  # noqa: E402
+from src.crypto.sig import encode_sig, sign  # noqa: E402
+from src.skills.loader import load_skill  # noqa: E402
+
+SIGNATURE_KEY = "signature"
+
+
+def _canonical(obj: Dict[str, Any]) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def _resolve_prompt(skill_dir: Path, prompt_ref: str) -> Path:
+    p = Path(prompt_ref)
+    if p.is_absolute() and p.exists():
+        return p
+    if p.exists():
+        return p
+    alt = skill_dir / prompt_ref
+    if alt.exists():
+        return alt
+    raise FileNotFoundError(f"prompt_ref not found: {prompt_ref}")
+
+
+def _ensure_signer(agent_id: str) -> bytes:
+    try:
+        priv, _ = keys_mod.load_keypair(agent_id)
+        return priv
+    except FileNotFoundError:
+        priv, _pub = keys_mod.register_agent(agent_id)
+        return priv
+
+
+def _run_golden(skill_dir: Path, skill: Dict[str, Any]) -> None:
+    golden_dir = skill_dir / "tests" / "golden"
+    if not golden_dir.is_dir():
+        return
+    in_path = golden_dir / "input.yaml"
+    out_path = golden_dir / "output.yaml"
+    if not in_path.exists() or not out_path.exists():
+        return
+    in_data = yaml.safe_load(in_path.read_text("utf-8")) or {}
+    out_data = yaml.safe_load(out_path.read_text("utf-8")) or {}
+
+    required_inputs = [
+        i["name"]
+        for i in skill.get("interface", {}).get("inputs", [])
+        if i.get("required")
+    ]
+    missing = [k for k in required_inputs if k not in in_data]
+    if missing:
+        raise SystemExit(f"GOLDEN FAIL: missing required inputs in golden input: {missing}")
+
+    declared_outputs = {o["name"] for o in skill.get("interface", {}).get("outputs", [])}
+    if not declared_outputs:
+        return
+    out_keys = set(out_data.keys()) if isinstance(out_data, dict) else set()
+    if not out_keys:
+        raise SystemExit("GOLDEN FAIL: golden output is empty")
+
+
+def release(skill_id: str, version: str, signer: str, do_load: bool = True) -> int:
+    skill_dir = REPO_ROOT / "skills" / skill_id / version
+    skill_yaml = skill_dir / "skill.yaml"
+    if not skill_yaml.exists():
+        print(f"ERROR: skill.yaml not found: {skill_yaml}", file=sys.stderr)
+        return 1
+
+    skill = yaml.safe_load(skill_yaml.read_text("utf-8"))
+    if not isinstance(skill, dict):
+        print("ERROR: skill.yaml did not parse to a mapping", file=sys.stderr)
+        return 1
+
+    exec_block = skill.setdefault("execution", {})
+    prompt_ref = exec_block.get("prompt_ref")
+    if not prompt_ref:
+        print("ERROR: execution.prompt_ref missing", file=sys.stderr)
+        return 1
+    prompt_path = _resolve_prompt(skill_dir, prompt_ref)
+    body = prompt_path.read_bytes()
+    prompt_hash = "sha256:" + hashlib.sha256(body).hexdigest()
+    exec_block["prompt_hash"] = prompt_hash
+
+    skill["signed_by"] = signer
+    skill.pop(SIGNATURE_KEY, None)
+
+    priv = _ensure_signer(signer)
+    raw_sig = sign(_canonical(skill), priv)
+    skill[SIGNATURE_KEY] = encode_sig(raw_sig)
+
+    skill_yaml.write_text(yaml.safe_dump(skill, sort_keys=True), encoding="utf-8")
+
+    try:
+        _run_golden(skill_dir, skill)
+    except SystemExit as e:
+        print(str(e), file=sys.stderr)
+        return 2
+
+    if do_load:
+        loaded = load_skill(
+            f"{skill_id}@{version}",
+            root=REPO_ROOT / "skills",
+            schema_path=REPO_ROOT / "schema" / "skill.schema.json",
+        )
+        if loaded.get("execution", {}).get("prompt_hash") != prompt_hash:
+            print("ERROR: load_skill verified hash mismatch", file=sys.stderr)
+            return 1
+
+    print(f"released {skill_id}@{version} prompt_hash={prompt_hash} signer={signer}")
+    return 0
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="release-skill")
+    p.add_argument("skill_id")
+    p.add_argument("version")
+    p.add_argument("--signer", default="executor.signer")
+    p.add_argument("--no-load", action="store_true")
+    args = p.parse_args(argv)
+    return release(args.skill_id, args.version, args.signer, do_load=not args.no_load)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

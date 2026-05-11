@@ -1,0 +1,37 @@
+schema_version: 1.0.0
+default_route:
+  agent_role: executor
+  model_hint: sonnet
+routes:
+  - id: R-PROJECT-SCAFFOLD-100
+    match:
+      skill_ref: PROJECT_SCAFFOLD@1.0.0
+    target:
+      agent_role: executor
+      affinity: bootstrap
+      max_concurrency: 2
+    priority: 100
+  - id: R-AUTH-MODULE-100
+    match:
+      skill_ref: AUTH_MODULE@1.0.0
+    target:
+      agent_role: executor
+      affinity: bootstrap
+      max_concurrency: 2
+    priority: 100
+  - id: R-INTEGRATION-TEST-100
+    match:
+      skill_ref: INTEGRATION_TEST@1.0.0
+    target:
+      agent_role: executor
+      affinity: bootstrap
+      max_concurrency: 2
+    priority: 100
+  - id: R-BOOTSTRAP-WILDCARD
+    match:
+      tags_any:
+        - bootstrap
+    target:
+      agent_role: executor
+      max_concurrency: 4
+    priority: 50

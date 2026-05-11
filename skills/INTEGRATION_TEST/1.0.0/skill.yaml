@@ -1,0 +1,107 @@
+dependencies:
+  artifacts: []
+  memory: []
+  skills:
+  - AUTH_MODULE@1.0.0
+  tools:
+  - tools/release-skill
+execution:
+  agent_role: executor
+  max_runtime_seconds: 600
+  model_hint: sonnet
+  model_version: claude-sonnet-4-6
+  modes:
+  - autonomous
+  - replay
+  parallel_safe: true
+  params:
+    seed: 1
+    temperature: 0
+    top_p: 1
+  prompt_hash: sha256:1711aaa89f0d1c5b63de1b67254fbed82313fdec59d111a060f8223224664bd2
+  prompt_ref: prompt.md
+  reproducibility:
+    deterministic: true
+    env_snapshot_ref: null
+failure_handling:
+  escalation:
+    after_attempts: 1
+    to: orchestrator
+  retry:
+    backoff_seconds: 0
+    max_attempts: 1
+    retry_on:
+    - transient
+  rollback:
+    enabled: false
+    strategy: none
+interface:
+  inputs:
+  - description: artifact ref of upstream scaffold.json
+    name: scaffold_ref
+    required: true
+    type: ref
+  - description: artifact ref of upstream auth_module.json
+    name: auth_ref
+    required: true
+    type: ref
+  - default: '0.8'
+    description: minimum branch coverage as decimal string (default '0.8')
+    name: coverage_target
+    required: false
+    type: string
+  outputs:
+  - artifact: true
+    description: integration_test.json artifact listing tests and sha256 hashes
+    name: integration_test
+    schema_ref: schema/artifact-manifest.schema.json
+    type: file
+lifecycle:
+  history:
+  - at: '2026-05-11T00:00:00Z'
+    change: initial bootstrap skill
+    version: 1.0.0
+  state: active
+memory_updates:
+- action: append
+  target: reusable_knowledge
+  when: on_success
+metadata:
+  created: '2026-05-11T00:00:00Z'
+  name: INTEGRATION_TEST
+  owner: executor.signer
+  status: active
+  summary: Authors deterministic integration tests covering scaffold + auth module
+    outputs.
+  tags:
+  - bootstrap
+  - testing
+  - executor
+  updated: '2026-05-11T00:00:00Z'
+reusable_assets:
+- id: integration-test-prompt
+  kind: prompt
+  path: prompt.md
+review_requirements:
+  output_review:
+    min_score: 80
+    required: true
+    reviewer_role: reviewer
+  plan_review:
+    min_score: 80
+    required: false
+    reviewer_role: reviewer
+signature: ed25519:X4mznB3CeZ/A+6cgTDHYLHpuOSboNMKgTTWNx7hF+yucHuY+b0gQx1V6LSdO6Q2FHPQFlmBWLJic+yCzNMJcCA==
+signed_by: executor.signer
+skill_id: INTEGRATION_TEST
+validation:
+  thresholds:
+    max_severity_allowed: low
+    min_pass_rate: 1.0
+  validators:
+  - id: V-1
+    params:
+      golden: tests/golden/output.yaml
+    target: integration_test
+    type: golden_diff
+version: 1.0.0

@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""Replay determinism benchmark (T-302).
+
+Workflow
+--------
+1. Run harness/e2e.sh once into a primary work directory.
+2. Run it a second time into a fresh work directory, reusing the first run's
+   ops/keys/ snapshot (so signatures are reproducible with the same private
+   keys).
+3. Hash every artifact file in both trees AFTER stripping signature bytes;
+   compare the resulting sha256 set.
+4. Exit 0 iff the two hash sets are byte-identical, else exit 1 with a diff
+   summary.
+
+The set of artifacts walked is everything under the harness's TRACKED_ROOTS:
+
+    state/, artifacts/, tasks/, reviews/, memory/, catalog/, ops/.catalog-hash
+
+Pipeline transit files (orchestration/pipeline/.consumed,
+orchestration/pipeline/.ack) are intentionally excluded — they are ephemeral
+transport, not durable artefacts.
+
+Per N-4 (key rotation), the comparison strips:
+  * the literal field "signature" at any depth of every YAML/JSON document;
+  * any standalone hash strings of the form 'ed25519:<base64>' embedded in
+    free-form text artefacts.
+
+Determinism is the contract here, not byte-for-byte rev-locked encoding:
+both runs share a clock-pinned context (seed + frozen-time) and a single key
+set, so any remaining diff is a real determinism bug.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import yaml
+
+_HERE = Path(__file__).resolve().parent
+_ROOT = _HERE.parent
+
+TRACKED_ROOTS: tuple[str, ...] = (
+    "state",
+    "artifacts",
+    "tasks",
+    "reviews",
+    "memory",
+    "catalog",
+)
+TRACKED_FILES: tuple[str, ...] = (
+    "ops/.catalog-hash",
+)
+
+# orchestration/pipeline contains transient ack/consumed files whose names
+# include random tokens; exclude.
+EXCLUDED_PREFIXES: tuple[str, ...] = (
+    "orchestration/pipeline/",
+)
+
+_SIG_VALUE_RE = re.compile(r"ed25519:[A-Za-z0-9+/=]+")
+
+
+def _strip_signatures(node: Any) -> Any:
+    """Recursively drop 'signature' keys from dicts/lists."""
+    if isinstance(node, dict):
+        return {k: _strip_signatures(v) for k, v in node.items() if k != "signature"}
+    if isinstance(node, list):
+        return [_strip_signatures(v) for v in node]
+    return node
+
+
+def _canonical_bytes(node: Any) -> bytes:
+    return json.dumps(
+        node, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        default=str,
+    ).encode("utf-8")
+
+
+def _redact_text(text: str) -> str:
+    return _SIG_VALUE_RE.sub("ed25519:<stripped>", text)
+
+
+def _hash_file(path: Path) -> str:
+    """Return sha256 hex of the file's content with signatures elided.
+
+    Strategy:
+      * YAML/JSON docs (.yaml/.yml/.json): parse, recursively drop 'signature',
+        canonicalise; if the file is multi-document JSONL, walk line-by-line.
+      * Anything else: read text, regex-strip ed25519 strings; fall back to
+        raw bytes if it is not valid UTF-8.
+    """
+    raw = path.read_bytes()
+    suffix = path.suffix.lower()
+    name = path.name.lower()
+    try:
+        if suffix == ".jsonl" or name.endswith(".state.jsonl"):
+            buf = b""
+            for line in raw.splitlines():
+                if not line.strip():
+                    continue
+                doc = json.loads(line.decode("utf-8"))
+                buf += _canonical_bytes(_strip_signatures(doc)) + b"\n"
+            return hashlib.sha256(buf).hexdigest()
+        if suffix == ".json":
+            doc = json.loads(raw.decode("utf-8"))
+            return hashlib.sha256(_canonical_bytes(_strip_signatures(doc))).hexdigest()
+        if suffix in (".yaml", ".yml"):
+            doc = yaml.safe_load(raw.decode("utf-8"))
+            return hashlib.sha256(_canonical_bytes(_strip_signatures(doc))).hexdigest()
+    except (UnicodeDecodeError, json.JSONDecodeError, yaml.YAMLError):
+        pass
+    try:
+        text = raw.decode("utf-8")
+        return hashlib.sha256(_redact_text(text).encode("utf-8")).hexdigest()
+    except UnicodeDecodeError:
+        return hashlib.sha256(raw).hexdigest()
+
+
+def _walk_tracked(work_dir: Path) -> List[Path]:
+    files: List[Path] = []
+    for root in TRACKED_ROOTS:
+        base = work_dir / root
+        if not base.exists():
+            continue
+        for p in sorted(base.rglob("*")):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(work_dir).as_posix()
+            if any(rel.startswith(pref) for pref in EXCLUDED_PREFIXES):
+                continue
+            files.append(p)
+    for extra in TRACKED_FILES:
+        p = work_dir / extra
+        if p.exists() and p.is_file():
+            files.append(p)
+    return files
+
+
+def _hash_tree(work_dir: Path) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for f in _walk_tracked(work_dir):
+        rel = f.relative_to(work_dir).as_posix()
+        out[rel] = _hash_file(f)
+    return out
+
+
+def _run_harness(
+    work_dir: Path,
+    *,
+    keys_from: Optional[Path],
+    seed: int,
+    frozen_time: str,
+    task_id: str,
+    plan_id: str,
+    request_id: str,
+    ack_deadline: float,
+) -> None:
+    script = _ROOT / "harness" / "e2e.sh"
+    cmd: List[str] = [
+        str(script),
+        "--work-dir", str(work_dir),
+        "--seed", str(seed),
+        "--frozen-time", frozen_time,
+        "--task-id", task_id,
+        "--plan-id", plan_id,
+        "--request-id", request_id,
+        "--ack-deadline", str(ack_deadline),
+        "--keep-work-dir",
+    ]
+    if keys_from is not None:
+        cmd += ["--keys-from", str(keys_from)]
+    env = dict(os.environ)
+    env.setdefault("PYTHONPATH", str(_ROOT))
+    res = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    if res.returncode != 0:
+        sys.stderr.write(res.stdout)
+        sys.stderr.write(res.stderr)
+        raise RuntimeError(f"harness/e2e.sh failed (exit {res.returncode})")
+
+
+def compare(
+    primary: Path,
+    replay: Path,
+) -> Tuple[bool, Dict[str, Any]]:
+    h1 = _hash_tree(primary)
+    h2 = _hash_tree(replay)
+    only_in_primary = sorted(set(h1) - set(h2))
+    only_in_replay = sorted(set(h2) - set(h1))
+    diffs: List[Dict[str, str]] = []
+    for k in sorted(set(h1) & set(h2)):
+        if h1[k] != h2[k]:
+            diffs.append({"path": k, "primary_hash": h1[k], "replay_hash": h2[k]})
+    ok = not only_in_primary and not only_in_replay and not diffs
+    return ok, {
+        "ok": ok,
+        "primary_count": len(h1),
+        "replay_count": len(h2),
+        "only_in_primary": only_in_primary,
+        "only_in_replay": only_in_replay,
+        "differing": diffs,
+    }
+
+
+def run_replay(
+    *,
+    primary: Optional[Path] = None,
+    replay: Optional[Path] = None,
+    seed: int = 42,
+    frozen_time: str = "2026-05-11T00:00:00.000000Z",
+    task_id: str = "TASK-2026-0001",
+    plan_id: str = "PLAN-2026-0001",
+    request_id: str = "REQ-2026-0001",
+    ack_deadline: float = 10.0,
+    keep: bool = False,
+) -> Tuple[bool, Dict[str, Any], Path, Path]:
+    cleanup_dirs: List[Path] = []
+
+    def _already_populated(path: Path) -> bool:
+        return (path / "state" / "tasks.state.jsonl").exists()
+
+    if primary is None:
+        primary = Path(tempfile.mkdtemp(prefix="replay-bench-primary-"))
+        cleanup_dirs.append(primary)
+        _run_harness(
+            primary,
+            keys_from=None,
+            seed=seed,
+            frozen_time=frozen_time,
+            task_id=task_id,
+            plan_id=plan_id,
+            request_id=request_id,
+            ack_deadline=ack_deadline,
+        )
+    elif not _already_populated(primary):
+        _run_harness(
+            primary,
+            keys_from=None,
+            seed=seed,
+            frozen_time=frozen_time,
+            task_id=task_id,
+            plan_id=plan_id,
+            request_id=request_id,
+            ack_deadline=ack_deadline,
+        )
+
+    if replay is None:
+        replay = Path(tempfile.mkdtemp(prefix="replay-bench-replay-"))
+        cleanup_dirs.append(replay)
+        _run_harness(
+            replay,
+            keys_from=primary / "ops" / "keys",
+            seed=seed,
+            frozen_time=frozen_time,
+            task_id=task_id,
+            plan_id=plan_id,
+            request_id=request_id,
+            ack_deadline=ack_deadline,
+        )
+    elif not _already_populated(replay):
+        _run_harness(
+            replay,
+            keys_from=primary / "ops" / "keys",
+            seed=seed,
+            frozen_time=frozen_time,
+            task_id=task_id,
+            plan_id=plan_id,
+            request_id=request_id,
+            ack_deadline=ack_deadline,
+        )
+
+    ok, report = compare(primary, replay)
+
+    if not keep:
+        import shutil
+        for d in cleanup_dirs:
+            shutil.rmtree(d, ignore_errors=True)
+    return ok, report, primary, replay
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Replay-determinism benchmark.")
+    ap.add_argument("--primary", default=None,
+                    help="existing primary work_dir (skip the first run)")
+    ap.add_argument("--replay", default=None,
+                    help="existing replay work_dir (skip the replay run)")
+    ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--frozen-time", default="2026-05-11T00:00:00.000000Z")
+    ap.add_argument("--task-id", default="TASK-2026-0001")
+    ap.add_argument("--plan-id", default="PLAN-2026-0001")
+    ap.add_argument("--request-id", default="REQ-2026-0001")
+    ap.add_argument("--ack-deadline", type=float, default=10.0)
+    ap.add_argument("--keep", action="store_true",
+                    help="keep both work dirs on exit")
+    ap.add_argument("--json", action="store_true",
+                    help="emit the diff report as JSON")
+    args = ap.parse_args()
+
+    primary = Path(args.primary).resolve() if args.primary else None
+    replay = Path(args.replay).resolve() if args.replay else None
+
+    ok, report, primary_path, replay_path = run_replay(
+        primary=primary,
+        replay=replay,
+        seed=args.seed,
+        frozen_time=args.frozen_time,
+        task_id=args.task_id,
+        plan_id=args.plan_id,
+        request_id=args.request_id,
+        ack_deadline=args.ack_deadline,
+        keep=args.keep,
+    )
+
+    if args.json:
+        print(json.dumps({
+            "ok": ok,
+            "primary": str(primary_path),
+            "replay": str(replay_path),
+            "report": report,
+        }, sort_keys=True))
+    else:
+        if ok:
+            print(f"replay-bench: PASS ({report['primary_count']} files identical)")
+        else:
+            print("replay-bench: FAIL")
+            print(json.dumps(report, indent=2, sort_keys=True))
+
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

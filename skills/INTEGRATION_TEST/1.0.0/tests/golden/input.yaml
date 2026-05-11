@@ -1,0 +1,3 @@
+scaffold_ref: artifact:scaffold:hello-svc:1
+auth_ref: artifact:auth_module:hello-svc:1
+coverage_target: '0.8'

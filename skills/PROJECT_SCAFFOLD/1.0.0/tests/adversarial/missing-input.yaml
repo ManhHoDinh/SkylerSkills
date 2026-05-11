@@ -1,0 +1,8 @@
+case: missing-required-input
+description: Skill MUST reject input when required field 'project_name' is absent.
+input:
+  language: python
+expected:
+  status: rejected
+  error_kind: validation
+  error_field: project_name

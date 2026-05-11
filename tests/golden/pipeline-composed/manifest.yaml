@@ -1,0 +1,73 @@
+description: "Signature-stripped sha256 manifest of the deterministic e2e harness\
+  \ output.\n\nPipeline composed: REQUEST -> PLANNER -> REVIEWER -> EXECUTOR (single\
+  \ step\nbound to a placeholder skill stand-in for PROJECT_SCAFFOLD@1.0.0 ->\nAUTH_MODULE@1.0.0\
+  \ -> INTEGRATION_TEST@1.0.0) -> VALIDATOR -> ARCHIVIST ->\n(MEMORY_WRITER + CATALOG_BUILDER\
+  \ via pipeline events).\n\nHashes are computed by tools/replay-bench's _hash_file,\
+  \ which:\n  * parses YAML/JSON and drops the recursive 'signature' key before\n\
+  \    canonicalising,\n  * regex-strips embedded 'ed25519:<base64>' tokens from plain\
+  \ text,\n  * falls back to raw bytes for any opaque artifact.\n\nRegenerate after\
+  \ intentional harness or skill changes via:\n\n    tests/golden/pipeline-composed/generate.py\n\
+  \nDeterminism contract: same seed + frozen_time + pinned key set + serial\npipeline\
+  \ workers -> identical manifest across reruns.\n"
+doc_id: PIPELINE-COMPOSED-GOLDEN
+expected_paths:
+- artifacts/TASK-2026-0001/STEP-001/placeholder.txt
+- catalog/artifacts.index.yaml
+- catalog/decisions.index.yaml
+- catalog/memory.index.yaml
+- catalog/skills.index.yaml
+- memory/decisions/ADR-001.yaml
+- memory/index.yaml
+- ops/.catalog-hash
+- reviews/plan-reviews/PLAN-2026-0001/1.yaml
+- state/tasks.state.jsonl
+- tasks/done/TASK-2026-0001/summary.yaml
+- tasks/inbox/REQ-2026-0001.yaml
+- tasks/planned/TASK-2026-0001/plan.yaml
+frozen_time: '2026-05-11T00:00:00.000000Z'
+plan_id: PLAN-2026-0001
+request_id: REQ-2026-0001
+schemas:
+  memory/decisions/ADR-001.yaml: schema/memory-entry.schema.json
+  reviews/plan-reviews/PLAN-2026-0001/1.yaml: schema/review.schema.json
+  state/tasks.state.jsonl: schema/state-transition.schema.json
+  tasks/inbox/REQ-2026-0001.yaml: schema/request.schema.json
+  tasks/planned/TASK-2026-0001/plan.yaml: schema/plan.schema.json
+seed: 42
+sha256_signature_stripped:
+  artifacts/TASK-2026-0001/STEP-001/placeholder.txt: a6c381b099ea43f8a0e1934e252e13a9691c3123605c44e25786a4da6dbe9023
+  catalog/artifacts.index.yaml: 72b91fab19625605d1f0ae6e130210f05b4a32e704b677ddb6e3348bc241f5a1
+  catalog/decisions.index.yaml: 07e5b50b68cb3b959854845a79e102c78d6cf74fa8025e2a0dfc42f911d75ee3
+  catalog/memory.index.yaml: 9ddaa010c4b8a1ae5a684f99be4bb2c30e09a5909ec5562845d3d2e3d80ce15c
+  catalog/skills.index.yaml: c592ad2372fea19bce24b780fb8255382c2b806a2703ed031a8f989097922848
+  memory/decisions/ADR-001.yaml: e51520014f728c72757b693722e41a2f927951561de9fe6030d6d8ddab5f8e1a
+  memory/index.yaml: 25e266f48fdbe2f34a01fb9203a0986771de9aaea525bcb45e3b13c8e7a4541c
+  ops/.catalog-hash: 8564b3608786239da97c36906e3b55b431fba158d9e419746953ecbf553dc0da
+  reviews/plan-reviews/PLAN-2026-0001/1.yaml: 47a1860e8519d5c390928cc35da4ed5299b85658c08db0c067fe22b58ca924e1
+  state/tasks.state.jsonl: de57f4e6a7eb6173adb94f0c9b57a7cd05b41bc3ae9c163dd57cfab057dfe2ca
+  tasks/done/TASK-2026-0001/summary.yaml: c6b0c14d2de5cfd8b72c4cece4bb53764b955899b3f34ffb99b4f4e68716c8fb
+  tasks/inbox/REQ-2026-0001.yaml: 06534c0b03ca0bdf1ae2e10ae7589e08ce3bfa1bb1ceb8532e3acfc6447f75b2
+  tasks/planned/TASK-2026-0001/plan.yaml: 54448518c5ca57d87913bdc71ec87066d018e00327d28fcd89d0ddf572324e6b
+state_chain:
+- from: REQUESTED
+  to: PLANNING
+  event:planner_claimed
+- from: PLANNING
+  to: PLAN_REVIEW
+  event:plan_emitted
+- from: PLAN_REVIEW
+  to: APPROVED
+  event:plan_approved
+- from: APPROVED
+  to: EXECUTING
+  event:executor_claimed
+- from: EXECUTING
+  to: VALIDATING
+  event:execution_complete
+- from: VALIDATING
+  to: OUTPUT_REVIEW
+  event:validation_passed
+- from: OUTPUT_REVIEW
+  to: ARCHIVED
+  event:review_approved
+task_id: TASK-2026-0001

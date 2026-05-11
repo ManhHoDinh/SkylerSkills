@@ -1,0 +1,8 @@
+case: missing-required-input
+description: Skill MUST reject input when required field 'auth_ref' is absent.
+input:
+  scaffold_ref: artifact:scaffold:hello-svc:1
+expected:
+  status: rejected
+  error_kind: validation
+  error_field: auth_ref

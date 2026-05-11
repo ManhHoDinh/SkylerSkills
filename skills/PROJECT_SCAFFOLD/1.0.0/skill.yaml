@@ -1,0 +1,99 @@
+execution:
+  agent_role: executor
+  max_runtime_seconds: 600
+  model_hint: sonnet
+  model_version: claude-sonnet-4-6
+  modes:
+  - autonomous
+  - replay
+  parallel_safe: true
+  params:
+    seed: 1
+    temperature: 0
+    top_p: 1
+  prompt_hash: sha256:11b19d2aa1ba9bb577df05aac06e1a493a2fecea4d8501b1b5224504fc617ec0
+  prompt_ref: prompt.md
+  reproducibility:
+    deterministic: true
+    env_snapshot_ref: null
+failure_handling:
+  escalation:
+    after_attempts: 1
+    to: orchestrator
+  retry:
+    backoff_seconds: 0
+    max_attempts: 1
+    retry_on:
+    - transient
+  rollback:
+    enabled: false
+    strategy: none
+interface:
+  inputs:
+  - description: kebab-case project identifier
+    name: project_name
+    required: true
+    type: string
+  - description: target language (python, typescript, go)
+    name: language
+    required: true
+    type: string
+  - description: optional framework hint (fastapi, express, gin)
+    name: framework
+    required: false
+    type: string
+  outputs:
+  - artifact: true
+    description: scaffold.json artifact listing files and sha256 hashes
+    name: scaffold
+    schema_ref: schema/artifact-manifest.schema.json
+    type: file
+lifecycle:
+  history:
+  - at: '2026-05-11T00:00:00Z'
+    change: initial bootstrap skill
+    version: 1.0.0
+  state: active
+memory_updates:
+- action: append
+  target: reusable_knowledge
+  when: on_success
+metadata:
+  created: '2026-05-11T00:00:00Z'
+  name: PROJECT_SCAFFOLD
+  owner: executor.signer
+  status: active
+  summary: Deterministically generates a project scaffold (README, entrypoint, build
+    config) for a target language and optional framework.
+  tags:
+  - bootstrap
+  - scaffold
+  - executor
+  updated: '2026-05-11T00:00:00Z'
+reusable_assets:
+- id: project-scaffold-prompt
+  kind: prompt
+  path: prompt.md
+review_requirements:
+  output_review:
+    min_score: 80
+    required: true
+    reviewer_role: reviewer
+  plan_review:
+    min_score: 80
+    required: false
+    reviewer_role: reviewer
+signature: ed25519:stWuaQYQdLc7YYuvHjW3d/1pjfhLPZIadJA4s5ZfCUNRiDgrvq7VyboHAcOoIxgo2x8wqyRrH4yGFscgD2SxBw==
+signed_by: executor.signer
+skill_id: PROJECT_SCAFFOLD
+validation:
+  thresholds:
+    max_severity_allowed: low
+    min_pass_rate: 1.0
+  validators:
+  - id: V-1
+    params:
+      golden: tests/golden/output.yaml
+    target: scaffold
+    type: golden_diff
+version: 1.0.0
