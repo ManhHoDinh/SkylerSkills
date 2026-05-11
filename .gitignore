@@ -1,5 +1,6 @@
 .DS_Store
 node_modules/
+ops/keys/*.priv
 ops/keys/_archive/
 ops/keys/.cache/
 .omc/state/

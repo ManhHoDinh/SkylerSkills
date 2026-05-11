@@ -1,0 +1,11 @@
+# Hand-crafted forged marker. Signature was generated for a different
+# 'reason' payload, then the reason field was overwritten. Any verifier
+# must reject this on signature mismatch.
+marker_id: SM-2026-0001
+type: supersession_marker
+old_entry_id: ADR-001
+new_entry_id: ADR-002
+recorded_at: '2026-01-01T00:00:00.000000Z'
+recorded_by: agent:memory_writer.alpha
+reason: FORGED-reason-after-signing
+signature: ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=

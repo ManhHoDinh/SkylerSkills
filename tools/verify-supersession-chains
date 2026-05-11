@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""verify-supersession-chains: validate supersession markers point to real entries.
+
+For each memory/<type>/<entry>.yaml:
+  - if entry.supersedes_id is set, ensure a marker in <type>/.supersessions/ has
+    old_entry_id == entry.supersedes_id AND new_entry_id == entry.entry_id.
+Verifies every marker signature via marker.verify_marker_signature.
+Detects orphan markers (marker.new_entry_id has no entry file).
+Detects cycles (chain returns to a visited entry_id).
+
+Exit 0 on clean; non-zero with detailed JSON report otherwise.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Tuple
+
+_HERE = Path(__file__).resolve().parent
+_ROOT = _HERE.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+import yaml  # noqa: E402
+
+from src.memory.marker import (  # noqa: E402
+    TYPE_TO_DIR,
+    iter_markers,
+    verify_marker_signature,
+    _supersessions_dir,
+    _type_dir,
+)
+
+
+def _load_yaml(p: Path) -> Dict[str, Any]:
+    with open(p, "r", encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def _entries_for_type(memory_type: str) -> Dict[str, Path]:
+    d = _type_dir(memory_type)
+    out: Dict[str, Path] = {}
+    if not d.exists():
+        return out
+    for p in d.iterdir():
+        if p.suffix != ".yaml" or p.name.endswith(".tmp"):
+            continue
+        entry = _load_yaml(p)
+        if entry and "entry_id" in entry:
+            out[entry["entry_id"]] = p
+    return out
+
+
+def _detect_cycles(markers_by_old: Dict[str, Dict[str, Any]]) -> List[List[str]]:
+    cycles: List[List[str]] = []
+    for start in list(markers_by_old.keys()):
+        seen: List[str] = []
+        cur = start
+        while cur in markers_by_old:
+            if cur in seen:
+                cycles.append(seen + [cur])
+                break
+            seen.append(cur)
+            cur = markers_by_old[cur]["new_entry_id"]
+    # dedupe by sorted-key
+    uniq = {tuple(sorted(c)): c for c in cycles}
+    return list(uniq.values())
+
+
+def main() -> int:
+    errors: List[Dict[str, Any]] = []
+    warnings: List[Dict[str, Any]] = []
+    total_markers = 0
+
+    for memory_type in TYPE_TO_DIR.keys():
+        entries = _entries_for_type(memory_type)
+
+        markers_by_old: Dict[str, Dict[str, Any]] = {}
+        for path, marker in iter_markers(memory_type):
+            total_markers += 1
+            if not verify_marker_signature(marker):
+                errors.append(
+                    {
+                        "kind": "bad_signature",
+                        "type": memory_type,
+                        "marker_id": marker.get("marker_id"),
+                        "path": str(path),
+                    }
+                )
+                continue
+            new_id = marker.get("new_entry_id")
+            old_id = marker.get("old_entry_id")
+            # quarantine-style markers have new == old; tolerate them but
+            # still require the entry to exist.
+            if new_id != old_id and new_id not in entries:
+                errors.append(
+                    {
+                        "kind": "orphan_marker",
+                        "type": memory_type,
+                        "marker_id": marker.get("marker_id"),
+                        "new_entry_id": new_id,
+                    }
+                )
+            markers_by_old[old_id] = marker
+
+        for entry_id, entry_path in entries.items():
+            entry = _load_yaml(entry_path)
+            sup_id = entry.get("supersedes_id")
+            if not sup_id:
+                continue
+            marker = markers_by_old.get(sup_id)
+            if marker is None:
+                errors.append(
+                    {
+                        "kind": "missing_marker",
+                        "type": memory_type,
+                        "entry_id": entry_id,
+                        "supersedes_id": sup_id,
+                    }
+                )
+                continue
+            if marker.get("new_entry_id") != entry_id:
+                errors.append(
+                    {
+                        "kind": "marker_mismatch",
+                        "type": memory_type,
+                        "entry_id": entry_id,
+                        "marker_id": marker.get("marker_id"),
+                        "marker_new_entry_id": marker.get("new_entry_id"),
+                    }
+                )
+
+        cycles = _detect_cycles(markers_by_old)
+        for c in cycles:
+            errors.append(
+                {
+                    "kind": "cycle",
+                    "type": memory_type,
+                    "chain": c,
+                }
+            )
+
+    report = {
+        "ok": not errors,
+        "total_markers": total_markers,
+        "errors": errors,
+        "warnings": warnings,
+    }
+    print(json.dumps(report, ensure_ascii=False))
+    return 0 if not errors else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

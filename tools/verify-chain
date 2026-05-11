@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Verify a state-transition JSONL hash chain + signatures (T-203).
+
+Exit 0 on full pass; non-zero on first failure, with structured JSON error.
+Prints one JSON line per entry: {line, task_id, from, to, valid, reason}.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+# Make repo root importable when invoked from anywhere.
+_HERE = Path(__file__).resolve().parent
+_ROOT = _HERE.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from src.crypto.rotation import verify_with_archive  # noqa: E402
+from src.crypto.sig import decode_sig  # noqa: E402
+from src.state_machine.writer import (  # noqa: E402
+    GENESIS_PREV_HASH,
+    _SIG_EXCLUDE,
+    _strip,
+    canonical_json,
+    compute_entry_hash,
+)
+
+
+def _actor_to_agent_id(actor: str) -> str:
+    """Map an actor string like 'agent:role.name' to ops/keys agent_id."""
+    if actor.startswith("agent:"):
+        return actor[len("agent:") :]
+    return actor
+
+
+def _emit(line_no: int, entry: dict, valid: bool, reason: str = "") -> None:
+    out = {
+        "line": line_no,
+        "task_id": entry.get("task_id"),
+        "from": entry.get("from"),
+        "to": entry.get("to"),
+        "valid": valid,
+    }
+    if reason:
+        out["reason"] = reason
+    print(json.dumps(out, ensure_ascii=False))
+
+
+def verify_chain(log_path: Path) -> int:
+    if not log_path.exists():
+        print(
+            json.dumps({"valid": False, "reason": f"log not found: {log_path}"}),
+            file=sys.stderr,
+        )
+        return 2
+
+    prev_entry_hash = None
+    line_no = 0
+    with log_path.open("r", encoding="utf-8") as f:
+        for raw in f:
+            raw = raw.rstrip("\n")
+            if not raw:
+                continue
+            line_no += 1
+            try:
+                entry = json.loads(raw)
+            except json.JSONDecodeError as e:
+                err = {"line": line_no, "valid": False, "reason": f"json: {e}"}
+                print(json.dumps(err))
+                return 3
+
+            # 1. prev_hash check
+            if line_no == 1:
+                if entry.get("prev_hash") != GENESIS_PREV_HASH:
+                    _emit(
+                        line_no,
+                        entry,
+                        False,
+                        f"genesis prev_hash mismatch: expected {GENESIS_PREV_HASH}",
+                    )
+                    return 4
+            else:
+                if entry.get("prev_hash") != prev_entry_hash:
+                    _emit(
+                        line_no,
+                        entry,
+                        False,
+                        f"prev_hash mismatch: expected {prev_entry_hash}, "
+                        f"got {entry.get('prev_hash')}",
+                    )
+                    return 5
+
+            # 2. recompute entry_hash
+            recomputed = compute_entry_hash(entry)
+            if recomputed != entry.get("entry_hash"):
+                _emit(
+                    line_no,
+                    entry,
+                    False,
+                    f"entry_hash mismatch: expected {recomputed}, "
+                    f"got {entry.get('entry_hash')}",
+                )
+                return 6
+
+            # 3. signature verify
+            actor = entry.get("actor", "")
+            agent_id = _actor_to_agent_id(actor)
+            sig_field = entry.get("signature", "")
+            try:
+                sig_bytes = decode_sig(sig_field)
+            except ValueError as e:
+                _emit(line_no, entry, False, f"signature decode: {e}")
+                return 7
+            payload = canonical_json(_strip(entry, _SIG_EXCLUDE))
+            ok = verify_with_archive(payload, sig_bytes, agent_id, entry.get("at"))
+            if not ok:
+                _emit(
+                    line_no,
+                    entry,
+                    False,
+                    f"signature verification failed for agent {agent_id}",
+                )
+                return 8
+
+            _emit(line_no, entry, True)
+            prev_entry_hash = entry["entry_hash"]
+
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Verify state-transition JSONL chain.")
+    ap.add_argument(
+        "log_path",
+        nargs="?",
+        default="state/tasks.state.jsonl",
+        help="path to state-transition JSONL log",
+    )
+    args = ap.parse_args()
+    return verify_chain(Path(args.log_path))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""AC-014 verifier: walks tasks/approved/**/plan.yaml and enforces time-bound invariants.
+
+Exit 0 if all plans pass; non-zero on first violation. One JSON line per plan.
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import sys
+from dataclasses import asdict
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+import yaml
+
+from src.planner.invariants import check_time_bounds
+
+
+LOCK_DEFAULTS = {"lease_ttl_seconds": 600, "heartbeat_interval": 60}
+
+
+def _load_yaml(path: str) -> dict:
+    with open(path, "r", encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
+
+
+def _task_for_plan(plan_path: str) -> dict:
+    plan_dir = os.path.dirname(plan_path)
+    for name in ("task.yaml", "../task.yaml"):
+        candidate = os.path.join(plan_dir, name)
+        if os.path.exists(candidate):
+            return _load_yaml(candidate)
+    return {}
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="Verify time-bound invariants (AC-014).")
+    parser.add_argument(
+        "pattern",
+        nargs="?",
+        default="tasks/approved/**/plan.yaml",
+        help="glob pattern (default: tasks/approved/**/plan.yaml)",
+    )
+    args = parser.parse_args(argv)
+
+    paths = sorted(glob.glob(args.pattern, recursive=True))
+    first_failure = 0
+    for path in paths:
+        plan = _load_yaml(path)
+        task = _task_for_plan(path)
+        violations = check_time_bounds(plan, task, LOCK_DEFAULTS)
+        record = {
+            "plan": path,
+            "passed": len(violations) == 0,
+            "violations": [asdict(v) for v in violations],
+        }
+        print(json.dumps(record))
+        if violations and not first_failure:
+            first_failure = 1
+    return first_failure
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

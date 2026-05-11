@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""verify-append-only (T-216): ensure memory/<type>/*.yaml are never modified.
+
+Walks memory/ (excluding .staging/, .sig/, _archive/, .supersessions/.tmp).
+For each .yaml file, checks git log with --diff-filter=M to ensure the file
+was only added, never modified.
+
+Bootstrap: if not in a git repo (or no git history yet) emit a warning and
+exit 0 so this can run cleanly on a fresh repo.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import List
+
+_HERE = Path(__file__).resolve().parent
+_ROOT = _HERE.parent
+
+EXCLUDE_PARTS = {".staging", ".sig", "_archive"}
+
+
+def _is_git_repo(root: Path) -> bool:
+    res = subprocess.run(
+        ["git", "rev-parse", "--is-inside-work-tree"],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+    )
+    return res.returncode == 0 and res.stdout.strip() == "true"
+
+
+def _has_history(root: Path) -> bool:
+    res = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+    )
+    return res.returncode == 0
+
+
+def _walk_yaml(memory_root: Path) -> List[Path]:
+    found: List[Path] = []
+    if not memory_root.exists():
+        return found
+    for p in memory_root.rglob("*.yaml"):
+        rel = p.relative_to(memory_root)
+        parts = set(rel.parts)
+        if parts & EXCLUDE_PARTS:
+            continue
+        if p.name.endswith(".tmp"):
+            continue
+        found.append(p)
+    return found
+
+
+def _was_modified(repo_root: Path, file_rel: Path) -> bool:
+    """Return True iff git log shows any M (modified) commit for this file."""
+    res = subprocess.run(
+        ["git", "log", "--diff-filter=M", "--format=%H", "--", str(file_rel)],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        return False
+    return bool(res.stdout.strip())
+
+
+def main() -> int:
+    repo_root = _ROOT
+    memory_root = repo_root / "memory"
+
+    if not _is_git_repo(repo_root):
+        print(json.dumps({"warn": "not a git repo, bootstrap mode", "ok": True}))
+        return 0
+    if not _has_history(repo_root):
+        print(json.dumps({"warn": "no git history yet, bootstrap mode", "ok": True}))
+        return 0
+
+    offenders: List[str] = []
+    files = _walk_yaml(memory_root)
+    for f in files:
+        rel = f.relative_to(repo_root)
+        if _was_modified(repo_root, rel):
+            offenders.append(str(rel))
+
+    if offenders:
+        print(json.dumps({"ok": False, "offenders": offenders}, ensure_ascii=False))
+        return 1
+    print(json.dumps({"ok": True, "checked": len(files)}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
